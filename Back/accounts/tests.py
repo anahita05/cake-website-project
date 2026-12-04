@@ -34,12 +34,14 @@ TRUSTED_ORIGIN = "http://localhost:5173"
     CACHES={"default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache"}},
     CORS_ALLOWED_ORIGINS=[TRUSTED_ORIGIN],
     CSRF_TRUSTED_ORIGINS=[TRUSTED_ORIGIN],
+    EMAIL_BACKEND="django.core.mail.backends.locmem.EmailBackend",
     # Verification has its own test class; these tests focus on other flows.
     REQUIRE_EMAIL_VERIFICATION=False,
 )
 class AuthFlowTests(APITestCase):
     def setUp(self):
         cache.clear()
+        mail.outbox.clear()
 
     def register(self, email="user@example.com", username="User", password=PASSWORD):
         return self.client.post(
