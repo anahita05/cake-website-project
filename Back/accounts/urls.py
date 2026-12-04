@@ -22,4 +22,14 @@ urlpatterns = [
         views.PasswordResetConfirmView.as_view(),
         name='password_reset_confirm',
     ),
+    path(
+        'verify-email/',
+        views.VerifyEmailView.as_view(),
+        name='verify_email',
+    ),
+    path(
+        'resend-verification/',
+        views.ResendVerificationView.as_view(),
+        name='resend_verification',
+    ),
 ]

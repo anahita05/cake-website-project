@@ -32,6 +32,9 @@ fetch(url, { credentials: "include" })
 
 - `refresh_token` is **rotated** on every `/api/auth/refresh/` call: the old
   one is blacklisted and a new one is set in the same response.
+- The 7-day window is **sliding**: every rotation starts a fresh 7 days. An
+  active user stays signed in indefinitely; an inactive one is signed out 7
+  days after their last refresh.
 - Only send the refresh token to auth endpoints. It is not available to JS, so
   you cannot send it yourself — just call `/api/auth/refresh/` with no body.
 
@@ -79,12 +82,16 @@ Every auth endpoint that returns a user returns this shape:
   "email": "sara@example.com",
   "phone_number": "+1 555 0100",
   "first_name": "Sara",
-  "last_name": "Ahmadi"
+  "last_name": "Ahmadi",
+  "email_verified": true
 }
 ```
 
 - `id` is a UUID **string**, not a number.
 - `phone_number` is `null` when unset.
+- `email_verified` is `false` until the user clicks the link in the
+  verification email. When the backend requires verification, password logins
+  are rejected until then (see `login/`). Google sign-ins are already verified.
 - Emails are always stored lowercase; `User@Example.com` and
   `user@example.com` are the same account.
 - `email` and `username` cannot be changed through the API.
@@ -138,6 +145,8 @@ Base: `/api/auth/`
 | POST   | `set-password/`          | yes  | `{new_password, current_password?}`        |
 | POST   | `password-reset/`        | no   | `{email}`                                  |
 | POST   | `password-reset/confirm/`| no   | `{uid, token, password}`                   |
+| POST   | `verify-email/`          | no   | `{uid, token}`                             |
+| POST   | `resend-verification/`   | no   | `{email}`                                  |
 
 ### POST `register/`
 
@@ -147,6 +156,7 @@ Base: `/api/auth/`
 
 - `201` → user object. Does **not** set cookies; call `login/` next.
 - `400` → duplicate email/username, weak password, or invalid email.
+- Sends a verification email. The account starts with `email_verified: false`.
 
 Password rules are Django's defaults: at least 8 characters, not all digits,
 not too common, not too similar to the username/email.
@@ -159,6 +169,8 @@ not too common, not too similar to the username/email.
 
 - `200` → user object + `access_token` / `refresh_token` cookies.
 - `401` → `{"error": "Invalid credentials"}`.
+- `403` → `{"error": "Please verify your email address before signing in.", "code": "email_not_verified"}`.
+  Show a "check your inbox" screen and offer `resend-verification/`.
 - `429` → more than 5 attempts per minute from one IP.
 
 ### POST `google/`
@@ -176,7 +188,9 @@ not too common, not too similar to the username/email.
 - `503` → Google's verification service is down; try again shortly.
 
 The frontend needs `VITE_GOOGLE_CLIENT_ID` with the same value as the backend's
-`GOOGLE_OAUTH_CLIENT_ID`.
+`GOOGLE_OAUTH_CLIENT_ID`. In the Google Cloud Console, add the frontend origin
+(e.g. `http://localhost:5173`) to the OAuth client's **Authorized JavaScript
+origins**; the ID token's audience is checked against that client ID.
 
 ### POST `refresh/`
 
@@ -255,6 +269,35 @@ Read `uid` and `token` from the query string and send:
 - `400` → `{"error": "Invalid reset link."}` or
   `{"error": "Invalid or expired reset link."}`.
 - A link works **once**. Reusing it returns `400`.
+
+### POST `verify-email/`
+
+The verification email points at:
+
+```
+http://localhost:5173/verify-email?uid=<uid>&token=<token>
+```
+
+Read `uid` and `token` from the query string and send:
+
+```json
+{ "uid": "...", "token": "..." }
+```
+
+- `200` → `{"message": "Email verified. You can now sign in."}`. Safe to call
+  twice; an already-verified account also returns `200`.
+- `400` → `{"error": "Invalid verification link."}` or
+  `{"error": "Invalid or expired verification link."}`.
+
+### POST `resend-verification/`
+
+```json
+{ "email": "sara@example.com" }
+```
+
+- Always returns `200` with
+  `{"message": "If that email exists and is unverified, a verification link has been sent."}`.
+- Only sends mail for active accounts that are not verified yet.
 
 ---
 
@@ -391,6 +434,7 @@ Per IP unless the endpoint requires login.
 | `google`         | 10/min    | `POST /api/auth/google/`            |
 | `refresh`        | 30/min    | `POST /api/auth/refresh/`           |
 | `password_reset` | 3/hour    | both password-reset endpoints       |
+| `verification`   | 10/hour   | both email-verification endpoints   |
 | `sensitive`      | 10/hour   | `POST /api/auth/set-password/`      |
 
 When the limit is hit the API returns `429`.
@@ -415,6 +459,7 @@ When the limit is hit the API returns `429`.
 | `EMAIL_BACKEND`                | console backend                  | Console prints emails in dev           |
 | `DEFAULT_FROM_EMAIL`           | `no-reply@cakeshop.local`        | Sender address                         |
 | `PASSWORD_RESET_TIMEOUT`       | `3600`                           | Reset link lifetime (seconds)          |
+| `REQUIRE_EMAIL_VERIFICATION`   | `true`                           | Block password logins until verified   |
 | `GOOGLE_OAUTH_CLIENT_ID`       | —                                | Must match the frontend's client ID    |
 | `CORS_ALLOWED_ORIGINS`         | `localhost`/`127.0.0.1` on 5173 & 3000 | Allowed browser origins          |
 | `CSRF_TRUSTED_ORIGINS`         | same as CORS by default          | Allowed origins for writes             |
@@ -437,6 +482,8 @@ PATCH  /api/auth/me/                    {phone_number?, first_name?, last_name?}
 POST   /api/auth/set-password/          {new_password, current_password?}
 POST   /api/auth/password-reset/        {email}
 POST   /api/auth/password-reset/confirm/{uid, token, password}
+POST   /api/auth/verify-email/          {uid, token}
+POST   /api/auth/resend-verification/   {email}
 
 GET    /api/products/
 GET    /api/products/?category=<slug>

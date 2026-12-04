@@ -37,6 +37,18 @@ class PasswordResetRateThrottle(SimpleRateThrottle):
         }
 
 
+class EmailVerificationRateThrottle(SimpleRateThrottle):
+    """Limit by IP whether or not the caller is signed in."""
+
+    scope = "verification"
+
+    def get_cache_key(self, request, view):
+        return self.cache_format % {
+            "scope": self.scope,
+            "ident": self.get_ident(request),
+        }
+
+
 class SensitiveActionRateThrottle(UserRateThrottle):
     """For authenticated actions that must not be spammed (e.g. set-password)."""
 

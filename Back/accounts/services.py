@@ -112,7 +112,8 @@ def user_get_or_create_from_google(
                     raise GoogleEmailAlreadyRegistered()
                 # Google verified this email, so linking is safe.
                 email_user.google_id = google_id
-                email_user.save(update_fields=["google_id"])
+                email_user.email_verified = True
+                email_user.save(update_fields=["google_id", "email_verified"])
                 return email_user
 
             base_username = slugify(username)[:120] or "google_user"
@@ -121,6 +122,7 @@ def user_get_or_create_from_google(
                 email=normalized_email,
                 password=None,
                 google_id=google_id,
+                email_verified=True,
             )
             Cart.objects.get_or_create(user=user)
             return user
