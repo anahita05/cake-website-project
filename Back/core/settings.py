@@ -42,7 +42,11 @@ DEBUG = env_bool("DEBUG", True)
 SECRET_KEY = os.environ.get("SECRET_KEY", "").strip()
 if not SECRET_KEY:
     if DEBUG:
-        SECRET_KEY = "django-insecure-change-me"
+        # Long enough for PyJWT, still obviously a development-only value.
+        SECRET_KEY = (
+            "django-insecure-dev-only-not-for-production-"
+            "0123456789abcdefghijklmnopqrstuvwxyz"
+        )
     else:
         raise ImproperlyConfigured("SECRET_KEY must be set when DEBUG=False.")
 
