@@ -10,11 +10,13 @@ djangorestframework==3.18.3
 djangorestframework_simplejwt==5.5.1
 drf-spectacular==0.30.0
 google-auth==2.62.2
+gunicorn==27.0.1
 idna==3.20
 inflection==0.5.1
 jsonschema==4.26.0
 jsonschema-specifications==2025.9.1
 pillow==13.0.0
+psycopg[binary]==3.3.9
 pyasn1==0.6.5
 pyasn1_modules==0.4.2
 pycparser==3.12
@@ -28,3 +30,4 @@ sqlparse==0.5.5
 tzdata==2026.6
 uritemplate==4.2.0
 urllib3==2.8.0
+whitenoise==6.12.0

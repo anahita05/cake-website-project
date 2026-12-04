@@ -101,6 +101,7 @@ INSTALLED_APPS = [
 
 MIDDLEWARE = [
     'django.middleware.security.SecurityMiddleware',
+    'whitenoise.middleware.WhiteNoiseMiddleware',  # serve admin static in prod
     'corsheaders.middleware.CorsMiddleware',  # must be before CommonMiddleware
     'accounts.middleware.ApiOriginCheckMiddleware',  # CSRF guard for cookie auth
     'django.contrib.sessions.middleware.SessionMiddleware',
@@ -196,6 +197,18 @@ USE_TZ = True
 
 STATIC_URL = '/static/'
 STATIC_ROOT = BASE_DIR / 'staticfiles'
+
+# Compress + fingerprint static files in production. Dev keeps the plain
+# storage so runserver's autoreload works without collectstatic.
+if not DEBUG:
+    STORAGES = {
+        'default': {
+            'BACKEND': 'django.core.files.storage.FileSystemStorage',
+        },
+        'staticfiles': {
+            'BACKEND': 'whitenoise.storage.CompressedManifestStaticFilesStorage',
+        },
+    }
 
 MEDIA_URL = '/media/'
 MEDIA_ROOT = BASE_DIR / 'media'
