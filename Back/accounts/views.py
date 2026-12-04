@@ -7,10 +7,8 @@ from django.contrib.auth.models import update_last_login
 from django.contrib.auth.password_validation import validate_password
 from django.contrib.auth.tokens import default_token_generator
 from django.core.exceptions import ValidationError as DjangoValidationError
-from django.core.mail import send_mail
 from django.db import IntegrityError
-from django.utils.encoding import force_bytes
-from django.utils.http import urlsafe_base64_decode, urlsafe_base64_encode
+from django.utils.http import urlsafe_base64_decode
 from drf_spectacular.utils import extend_schema
 from google.auth.exceptions import TransportError
 from rest_framework import status
@@ -27,6 +25,7 @@ from rest_framework_simplejwt.token_blacklist.models import (
 from rest_framework_simplejwt.tokens import AccessToken, RefreshToken
 
 from cart.services import cart_get_or_create
+from .emails import send_password_reset_email, send_verification_email
 from .serializers import (
     GoogleLoginInputSerializer,
     LoginInputSerializer,
@@ -34,9 +33,11 @@ from .serializers import (
     PasswordResetConfirmInputSerializer,
     PasswordResetRequestInputSerializer,
     ProfileUpdateInputSerializer,
+    ResendVerificationInputSerializer,
     SetPasswordInputSerializer,
     UserOutputSerializer,
     UserRegisterInputSerializer,
+    VerifyEmailInputSerializer,
 )
 from .services import (
     GoogleEmailAlreadyRegistered,
@@ -46,6 +47,7 @@ from .services import (
     verify_google_credential,
 )
 from .throttles import (
+    EmailVerificationRateThrottle,
     GoogleLoginRateThrottle,
     LoginRateThrottle,
     PasswordResetRateThrottle,
@@ -146,6 +148,10 @@ def _revoke_all_refresh_tokens(user) -> None:
         BlacklistedToken.objects.get_or_create(token=token)
 
 
+def _client_ip(request: Request) -> str:
+    return request.META.get('REMOTE_ADDR', 'unknown')
+
+
 # =============================================================================
 # Views
 # =============================================================================
@@ -172,6 +178,14 @@ class RegisterView(APIView):
             return Response(
                 {'error': 'A user with this email or username already exists.'},
                 status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        try:
+            send_verification_email(user)
+        except Exception:
+            # A mail outage must not lose the account that was just created.
+            logger.exception(
+                "Could not send verification email user=%s", user.pk
             )
 
         return Response(
@@ -206,13 +220,29 @@ class LoginView(APIView):
         user = authenticate(request=request, email=email, password=password)
 
         if user is None:
+            logger.warning("Login failed ip=%s", _client_ip(request))
             return Response(
                 {'error': 'Invalid credentials'},
                 status=status.HTTP_401_UNAUTHORIZED
             )
 
+        if settings.REQUIRE_EMAIL_VERIFICATION and not user.email_verified:
+            logger.warning(
+                "Login blocked (unverified) user=%s ip=%s",
+                user.pk,
+                _client_ip(request),
+            )
+            return Response(
+                {
+                    'error': 'Please verify your email address before signing in.',
+                    'code': 'email_not_verified',
+                },
+                status=status.HTTP_403_FORBIDDEN,
+            )
+
         cart_get_or_create(user=user)
         update_last_login(None, user)
+        logger.info("Login succeeded user=%s ip=%s", user.pk, _client_ip(request))
 
         refresh = RefreshToken.for_user(user)
         # Stored on the token so rotation keeps the same cookie lifetime.
@@ -456,23 +486,8 @@ class PasswordResetRequestView(APIView):
 
         user = User.objects.filter(email__iexact=email, is_active=True).first()
         if user is not None:
-            uid = urlsafe_base64_encode(force_bytes(user.pk))
-            token = default_token_generator.make_token(user)
-            reset_url = (
-                f"{settings.FRONTEND_URL}/reset-password"
-                f"?uid={uid}&token={token}"
-            )
             try:
-                send_mail(
-                    "Reset your Cake Shop password",
-                    (
-                        "Open this link to choose a new password:\n\n"
-                        f"{reset_url}\n\n"
-                        "If you did not ask for this, you can ignore this email."
-                    ),
-                    settings.DEFAULT_FROM_EMAIL,
-                    [user.email],
-                )
+                send_password_reset_email(user)
             except Exception:
                 # Never leak delivery problems to the caller.
                 logger.exception("Could not send password reset email")
@@ -532,6 +547,108 @@ class PasswordResetConfirmView(APIView):
 
         return Response(
             {'message': 'Password updated. Please sign in.'},
+            status=status.HTTP_200_OK,
+        )
+
+
+class VerifyEmailView(APIView):
+    permission_classes = [AllowAny]
+    throttle_classes = [EmailVerificationRateThrottle]
+
+    @extend_schema(
+        summary="Verify an email address",
+        description=(
+            "Consumes the uid/token pair from the verification email and marks "
+            "the account's email as verified. Safe to call twice."
+        ),
+        tags=["Authentication"],
+        request=VerifyEmailInputSerializer,
+        responses={200: MessageOutputSerializer},
+    )
+    def post(self, request: Request) -> Response:
+        serializer = VerifyEmailInputSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+
+        try:
+            user = User.objects.get(
+                pk=urlsafe_base64_decode(data['uid']).decode()
+            )
+        except (
+            ValueError,
+            TypeError,
+            UnicodeDecodeError,
+            DjangoValidationError,
+            User.DoesNotExist,
+        ):
+            return Response(
+                {'error': 'Invalid verification link.'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        if not default_token_generator.check_token(user, data['token']):
+            return Response(
+                {'error': 'Invalid or expired verification link.'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        if user.email_verified:
+            return Response(
+                {'message': 'Email is already verified.'},
+                status=status.HTTP_200_OK,
+            )
+
+        user.email_verified = True
+        user.save(update_fields=['email_verified'])
+        logger.info(
+            "Email verified user=%s ip=%s", user.pk, _client_ip(request)
+        )
+
+        return Response(
+            {'message': 'Email verified. You can now sign in.'},
+            status=status.HTTP_200_OK,
+        )
+
+
+class ResendVerificationView(APIView):
+    permission_classes = [AllowAny]
+    throttle_classes = [EmailVerificationRateThrottle]
+
+    @extend_schema(
+        summary="Resend the verification email",
+        description=(
+            "Emails a fresh verification link when the address belongs to an "
+            "active, unverified account. Always returns the same message so "
+            "accounts cannot be enumerated."
+        ),
+        tags=["Authentication"],
+        request=ResendVerificationInputSerializer,
+        responses={200: MessageOutputSerializer},
+    )
+    def post(self, request: Request) -> Response:
+        serializer = ResendVerificationInputSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        email = serializer.validated_data['email']
+
+        user = User.objects.filter(
+            email__iexact=email,
+            is_active=True,
+            email_verified=False,
+        ).first()
+        if user is not None:
+            try:
+                send_verification_email(user)
+            except Exception:
+                # Never leak delivery problems to the caller.
+                logger.exception("Could not resend verification email")
+
+        return Response(
+            {
+                'message': (
+                    'If that email exists and is unverified, a verification '
+                    'link has been sent.'
+                )
+            },
             status=status.HTTP_200_OK,
         )
 

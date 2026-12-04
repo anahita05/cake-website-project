@@ -106,6 +106,18 @@ class PasswordResetConfirmInputSerializer(serializers.Serializer):
     )
 
 
+class VerifyEmailInputSerializer(serializers.Serializer):
+    uid = serializers.CharField()
+    token = serializers.CharField()
+
+
+class ResendVerificationInputSerializer(serializers.Serializer):
+    email = serializers.EmailField()
+
+    def validate_email(self, value: str) -> str:
+        return value.strip().lower()
+
+
 class ProfileUpdateInputSerializer(serializers.ModelSerializer):
     class Meta:
         model = User
@@ -148,6 +160,7 @@ class UserOutputSerializer(serializers.ModelSerializer):
             'phone_number',
             'first_name',
             'last_name',
+            'email_verified',
         ]
         read_only_fields = fields
 

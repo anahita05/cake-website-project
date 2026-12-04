@@ -14,6 +14,8 @@ class User(AbstractUser):
     email = models.EmailField(unique=True)
     phone_number = models.CharField(max_length=20, unique=True, null=True, blank=True)
     google_id = models.CharField(max_length=255, unique=True, null=True, blank=True)
+    # Password sign-ups start unverified; Google accounts are verified by Google.
+    email_verified = models.BooleanField(default=False)
     
     USERNAME_FIELD = 'email'
     REQUIRED_FIELDS = ['username']

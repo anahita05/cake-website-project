@@ -23,6 +23,8 @@ GOOGLE = "/api/auth/google/"
 SET_PASSWORD = "/api/auth/set-password/"
 PASSWORD_RESET = "/api/auth/password-reset/"
 PASSWORD_RESET_CONFIRM = "/api/auth/password-reset/confirm/"
+VERIFY_EMAIL = "/api/auth/verify-email/"
+RESEND_VERIFICATION = "/api/auth/resend-verification/"
 
 PASSWORD = "Str0ng-Passw0rd!"
 TRUSTED_ORIGIN = "http://localhost:5173"
@@ -32,6 +34,8 @@ TRUSTED_ORIGIN = "http://localhost:5173"
     CACHES={"default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache"}},
     CORS_ALLOWED_ORIGINS=[TRUSTED_ORIGIN],
     CSRF_TRUSTED_ORIGINS=[TRUSTED_ORIGIN],
+    # Verification has its own test class; these tests focus on other flows.
+    REQUIRE_EMAIL_VERIFICATION=False,
 )
 class AuthFlowTests(APITestCase):
     def setUp(self):
@@ -194,6 +198,7 @@ class AuthFlowTests(APITestCase):
         }
         res = self.client.post(GOOGLE, {"credential": "x"}, format="json")
         self.assertEqual(res.status_code, 200)
+        self.assertTrue(res.data["email_verified"])
         self.assertTrue(
             User.objects.filter(email="guser@example.com", google_id="g-1").exists()
         )
@@ -259,6 +264,12 @@ class UserManagerTests(APITestCase):
         self.assertEqual(User.objects.normalize_email(""), "")
         self.assertEqual(User.objects.normalize_email(None), "")
 
+    def test_create_superuser_is_email_verified(self):
+        user = User.objects.create_superuser(
+            username="Admin", email="admin@example.com", password=PASSWORD
+        )
+        self.assertTrue(user.email_verified)
+
 
 class GoogleCredentialVerificationTests(APITestCase):
     def _claims(self, **overrides):
@@ -316,6 +327,7 @@ class GoogleCredentialVerificationTests(APITestCase):
     CSRF_TRUSTED_ORIGINS=[TRUSTED_ORIGIN],
     EMAIL_BACKEND="django.core.mail.backends.locmem.EmailBackend",
     FRONTEND_URL="http://localhost:5173",
+    REQUIRE_EMAIL_VERIFICATION=False,
 )
 class Phase2AuthTests(APITestCase):
     def setUp(self):
@@ -570,3 +582,131 @@ class Phase2AuthTests(APITestCase):
     def test_patch_me_requires_auth(self):
         res = self.client.patch(ME, {"first_name": "X"}, format="json")
         self.assertEqual(res.status_code, 401)
+
+
+# =============================================================================
+# Email verification
+# =============================================================================
+
+@override_settings(
+    CACHES={"default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache"}},
+    EMAIL_BACKEND="django.core.mail.backends.locmem.EmailBackend",
+    FRONTEND_URL="http://localhost:5173",
+    REQUIRE_EMAIL_VERIFICATION=True,
+)
+class EmailVerificationTests(APITestCase):
+    def setUp(self):
+        cache.clear()
+        mail.outbox.clear()
+
+    def register(self, email="user@example.com"):
+        return self.client.post(
+            REGISTER,
+            {"username": "User", "email": email, "password": PASSWORD},
+            format="json",
+        )
+
+    def verify_payload(self, user):
+        return {
+            "uid": urlsafe_base64_encode(force_bytes(user.pk)),
+            "token": default_token_generator.make_token(user),
+        }
+
+    def test_register_sends_verification_email(self):
+        res = self.register()
+        self.assertEqual(res.status_code, 201)
+        self.assertFalse(res.data["email_verified"])
+        self.assertEqual(len(mail.outbox), 1)
+        self.assertIn("/verify-email?uid=", mail.outbox[0].body)
+        self.assertEqual(mail.outbox[0].to, ["user@example.com"])
+
+    def test_login_blocked_until_verified(self):
+        self.register()
+        res = self.client.post(
+            LOGIN,
+            {"email": "user@example.com", "password": PASSWORD},
+            format="json",
+        )
+        self.assertEqual(res.status_code, 403)
+        self.assertEqual(res.data["code"], "email_not_verified")
+
+    def test_verify_email_marks_user_verified_and_allows_login(self):
+        self.register()
+        user = User.objects.get(email="user@example.com")
+        res = self.client.post(
+            VERIFY_EMAIL, self.verify_payload(user), format="json"
+        )
+        self.assertEqual(res.status_code, 200)
+
+        user.refresh_from_db()
+        self.assertTrue(user.email_verified)
+
+        login = self.client.post(
+            LOGIN,
+            {"email": "user@example.com", "password": PASSWORD},
+            format="json",
+        )
+        self.assertEqual(login.status_code, 200)
+        self.assertTrue(login.data["email_verified"])
+
+    def test_verify_email_rejects_bad_token(self):
+        self.register()
+        user = User.objects.get(email="user@example.com")
+        payload = self.verify_payload(user)
+        payload["token"] = "not-a-real-token"
+        res = self.client.post(VERIFY_EMAIL, payload, format="json")
+        self.assertEqual(res.status_code, 400)
+
+        user.refresh_from_db()
+        self.assertFalse(user.email_verified)
+
+    def test_verify_email_rejects_bad_uid(self):
+        res = self.client.post(
+            VERIFY_EMAIL,
+            {"uid": "not-base64!", "token": "x"},
+            format="json",
+        )
+        self.assertEqual(res.status_code, 400)
+
+    def test_verify_email_is_idempotent(self):
+        self.register()
+        user = User.objects.get(email="user@example.com")
+        payload = self.verify_payload(user)
+        self.client.post(VERIFY_EMAIL, payload, format="json")
+        res = self.client.post(VERIFY_EMAIL, payload, format="json")
+        self.assertEqual(res.status_code, 200)
+
+    def test_resend_is_generic_for_unknown_email(self):
+        res = self.client.post(
+            RESEND_VERIFICATION,
+            {"email": "nobody@example.com"},
+            format="json",
+        )
+        self.assertEqual(res.status_code, 200)
+        self.assertEqual(len(mail.outbox), 0)
+
+    def test_resend_sends_only_for_unverified_accounts(self):
+        self.register()
+        mail.outbox.clear()
+
+        user = User.objects.get(email="user@example.com")
+        res = self.client.post(
+            RESEND_VERIFICATION,
+            {"email": "USER@example.com"},
+            format="json",
+        )
+        self.assertEqual(res.status_code, 200)
+        self.assertEqual(len(mail.outbox), 1)
+
+        user.email_verified = True
+        user.save(update_fields=["email_verified"])
+        mail.outbox.clear()
+
+        res = self.client.post(
+            RESEND_VERIFICATION,
+            {"email": "user@example.com"},
+            format="json",
+        )
+        self.assertEqual(res.status_code, 200)
+        self.assertEqual(len(mail.outbox), 0)
+

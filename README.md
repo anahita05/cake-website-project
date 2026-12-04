@@ -149,10 +149,11 @@ Back/
 
 | Base              | Routes                                                                 |
 | ----------------- | ---------------------------------------------------------------------- |
-| `/api/auth/`      | `register/`, `login/`, `google/`, `refresh/`, `logout/`, `me/`, `set-password/`, `password-reset/`, `password-reset/confirm/` |
+| `/api/auth/`      | `register/`, `login/`, `google/`, `refresh/`, `logout/`, `me/`, `set-password/`, `password-reset/`, `password-reset/confirm/`, `verify-email/`, `resend-verification/` |
 | `/api/products/`  | `/` (list, `?category=<slug>`), `categories/`, `<uuid>/`               |
 | `/api/cart/`      | `/`, `items/`, `items/<product_id>/`, `clear/`                         |
 | `/api/orders/`    | `/` (list), `create/` (from cart), `<id>/`                             |
+| `/health/`        | Database + cache health probe (JSON, `503` when unhealthy)             |
 | `/admin/`         | Django admin                                                           |
 | `/api/docs/`      | Swagger UI (via `/api/schema/`)                                        |
 
@@ -163,6 +164,7 @@ Back/
 - Login accepts `remember`: `true` keeps the session across browser restarts, `false`/omitted ends it when the browser closes. The choice survives rotation.
 - `POST /api/auth/set-password/` gives Google-created accounts their first password (or changes an existing one, which requires the current password).
 - `POST /api/auth/password-reset/` emails a 1-hour reset link; the reply is always the same so accounts cannot be enumerated.
+- New password accounts must confirm their email before signing in. Registration sends a 1-hour link; `POST /api/auth/verify-email/` consumes it and `POST /api/auth/resend-verification/` sends a fresh one. Google accounts are verified automatically.
 - Changing or resetting a password signs the user out of **every** device.
 - Unsafe requests from untrusted origins are rejected with `403`; auth endpoints are rate-limited (`429` when exceeded).
 
@@ -207,7 +209,7 @@ cd Back
 python manage.py test
 ```
 
-Covers registration, case-insensitive login, cookie lifetime, token rotation and blacklisting, Google credential errors, set-password, password reset, and profile editing.
+Covers registration, case-insensitive login, cookie lifetime, token rotation and blacklisting, Google credential errors, email verification, set-password, password reset, and profile editing.
 
 ---
 
