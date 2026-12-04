@@ -5,6 +5,8 @@ Django settings for core project.
 import os
 from pathlib import Path
 from datetime import timedelta
+
+from django.core.exceptions import ImproperlyConfigured
 from dotenv import load_dotenv
 
 
@@ -33,27 +35,32 @@ def env_bool(name: str, default: bool) -> bool:
 # SECURITY
 # =============================================================================
 
-# WARNING: keep the secret key used in production secret!
-# TODO: move this to an environment variable before deploying
-SECRET_KEY = os.environ.get(
-    "SECRET_KEY",
-    "django-insecure-change-me"
-)
-
 # WARNING: don't run with debug=True in production!
-DEBUG = os.environ.get(
-    "DEBUG",
-    "True"
-).lower() == "true"
+DEBUG = env_bool("DEBUG", True)
 
-ALLOWED_HOSTS = [
-    host.strip()
-    for host in os.environ.get(
-        "ALLOWED_HOSTS",
-        "localhost,127.0.0.1,testserver"
-    ).split(",")
-    if host.strip()
-]
+# Fail fast instead of shipping a known-insecure default when DEBUG is off.
+SECRET_KEY = os.environ.get("SECRET_KEY", "").strip()
+if not SECRET_KEY:
+    if DEBUG:
+        SECRET_KEY = "django-insecure-change-me"
+    else:
+        raise ImproperlyConfigured("SECRET_KEY must be set when DEBUG=False.")
+
+ALLOWED_HOSTS = env_list("ALLOWED_HOSTS", "localhost,127.0.0.1,testserver")
+
+# Production-only hardening. Local dev runs over plain HTTP, so these would
+# break the dev server if they were always on.
+if not DEBUG:
+    SECURE_SSL_REDIRECT = env_bool("SECURE_SSL_REDIRECT", True)
+    SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
+    SECURE_HSTS_SECONDS = int(os.environ.get("SECURE_HSTS_SECONDS", "31536000"))
+    SECURE_HSTS_INCLUDE_SUBDOMAINS = env_bool("SECURE_HSTS_INCLUDE_SUBDOMAINS", True)
+    SECURE_HSTS_PRELOAD = env_bool("SECURE_HSTS_PRELOAD", True)
+    SESSION_COOKIE_SECURE = True
+    CSRF_COOKIE_SECURE = True
+    SECURE_REFERRER_POLICY = "strict-origin-when-cross-origin"
+    SECURE_CONTENT_TYPE_NOSNIFF = True
+    X_FRAME_OPTIONS = "DENY"
 
 GOOGLE_OAUTH_CLIENT_ID = os.environ.get(
     "GOOGLE_OAUTH_CLIENT_ID",
@@ -137,12 +144,26 @@ TEMPLATES = [
 # DATABASE
 # =============================================================================
 
-DATABASES = {
-    'default': {
-        'ENGINE': 'django.db.backends.sqlite3',
-        'NAME': BASE_DIR / 'db.sqlite3',
+# Postgres is used when POSTGRES_DB is set; SQLite otherwise (local dev/tests).
+if os.environ.get("POSTGRES_DB"):
+    DATABASES = {
+        'default': {
+            'ENGINE': 'django.db.backends.postgresql',
+            'NAME': os.environ["POSTGRES_DB"],
+            'USER': os.environ.get("POSTGRES_USER", ""),
+            'PASSWORD': os.environ.get("POSTGRES_PASSWORD", ""),
+            'HOST': os.environ.get("POSTGRES_HOST", "localhost"),
+            'PORT': os.environ.get("POSTGRES_PORT", "5432"),
+            'CONN_MAX_AGE': int(os.environ.get("POSTGRES_CONN_MAX_AGE", "60")),
+        }
     }
-}
+else:
+    DATABASES = {
+        'default': {
+            'ENGINE': 'django.db.backends.sqlite3',
+            'NAME': BASE_DIR / 'db.sqlite3',
+        }
+    }
 
 
 # =============================================================================
@@ -207,6 +228,7 @@ REST_FRAMEWORK = {
         'google': '10/min',
         'refresh': '30/min',
         'password_reset': '3/hour',
+        'verification': '10/hour',
         'sensitive': '10/hour',
     },
 }
@@ -256,6 +278,45 @@ DEFAULT_FROM_EMAIL = os.environ.get("DEFAULT_FROM_EMAIL", "no-reply@cakeshop.loc
 # Password-reset links expire after one hour (Django's default is 3 days).
 PASSWORD_RESET_TIMEOUT = int(os.environ.get("PASSWORD_RESET_TIMEOUT", 3600))
 
+# Block sign-in until the email address is confirmed. Existing accounts are
+# marked verified by migration 0004; Google sign-ins are verified by Google.
+REQUIRE_EMAIL_VERIFICATION = env_bool("REQUIRE_EMAIL_VERIFICATION", True)
+
+
+# =============================================================================
+# LOGGING
+# =============================================================================
+
+# Auth events (login success/failure, refresh replay, logout) are logged with a
+# user id and IP, never with tokens or passwords. Info logs stay quiet in dev
+# and tests; set AUTH_LOG_LEVEL=INFO to see them locally.
+LOGGING = {
+    'version': 1,
+    'disable_existing_loggers': False,
+    'formatters': {
+        'auth': {
+            'format': '{levelname} {asctime} {name} {message}',
+            'style': '{',
+        },
+    },
+    'handlers': {
+        'console': {
+            'class': 'logging.StreamHandler',
+            'formatter': 'auth',
+        },
+    },
+    'loggers': {
+        'accounts': {
+            'handlers': ['console'],
+            'level': os.environ.get(
+                'AUTH_LOG_LEVEL',
+                'WARNING' if DEBUG else 'INFO',
+            ),
+            'propagate': False,
+        },
+    },
+}
+
 
 # =============================================================================
 # CORS
@@ -298,4 +359,21 @@ SPECTACULAR_SETTINGS = {
     'DESCRIPTION': 'Backend API for the cake website',
     'VERSION': '1.0.0',
     'SERVE_INCLUDE_SCHEMA': False,
+    # cookieAuth is registered by accounts.authentication.CookieJWTScheme and
+    # added to operations automatically; bearerAuth is the header alternative
+    # used by Swagger and API clients.
+    'APPEND_COMPONENTS': {
+        'securitySchemes': {
+            'bearerAuth': {
+                'type': 'http',
+                'scheme': 'bearer',
+                'bearerFormat': 'JWT',
+                'description': (
+                    'Send Authorization: Bearer <access token> instead of '
+                    'the HttpOnly cookie.'
+                ),
+            },
+        },
+    },
+    'SECURITY': [{'bearerAuth': []}],
 }
