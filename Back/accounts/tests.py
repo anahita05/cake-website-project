@@ -273,6 +273,9 @@ class UserManagerTests(APITestCase):
         self.assertTrue(user.email_verified)
 
 
+@override_settings(
+    GOOGLE_OAUTH_CLIENT_ID="test-client-id.apps.googleusercontent.com",
+)
 class GoogleCredentialVerificationTests(APITestCase):
     def _claims(self, **overrides):
         claims = {
