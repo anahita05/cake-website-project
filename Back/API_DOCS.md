@@ -32,6 +32,9 @@ fetch(url, { credentials: "include" })
 
 - `refresh_token` is **rotated** on every `/api/auth/refresh/` call: the old
   one is blacklisted and a new one is set in the same response.
+- The 7-day window is **sliding**: every rotation starts a fresh 7 days. An
+  active user stays signed in indefinitely; an inactive one is signed out 7
+  days after their last refresh.
 - Only send the refresh token to auth endpoints. It is not available to JS, so
   you cannot send it yourself — just call `/api/auth/refresh/` with no body.
 
@@ -185,7 +188,9 @@ not too common, not too similar to the username/email.
 - `503` → Google's verification service is down; try again shortly.
 
 The frontend needs `VITE_GOOGLE_CLIENT_ID` with the same value as the backend's
-`GOOGLE_OAUTH_CLIENT_ID`.
+`GOOGLE_OAUTH_CLIENT_ID`. In the Google Cloud Console, add the frontend origin
+(e.g. `http://localhost:5173`) to the OAuth client's **Authorized JavaScript
+origins**; the ID token's audience is checked against that client ID.
 
 ### POST `refresh/`
 
