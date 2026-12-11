@@ -82,3 +82,6 @@ celerybeat.pid
 
 # IPython / Jupyter
 .ipynb_checkpoints
+
+# Graphify output
+graphify-out/
