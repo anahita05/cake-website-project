@@ -103,9 +103,11 @@ See [DOCKER.md](DOCKER.md) for details.
 ### Backend
 
 ```bash
-cd Back
+# Run from the repository root
 python -m venv venv
 venv\Scripts\activate           # macOS/Linux: source venv/bin/activate
+
+cd Back
 pip install -r requirements.txt
 python manage.py migrate
 python manage.py runserver
