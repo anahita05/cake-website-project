@@ -40,7 +40,7 @@ Browse cakes, manage a cart, and track orders — powered by Django and React.
 - 🍪 **Secure sessions** — JWTs stored in HttpOnly cookies with rotation and revocation.
 - 🛠️ **Admin panel** — manage products, categories, carts and orders.
 - 🐳 **Dockerized** — one command for the full stack.
-- ✅ **Tested backend** — auth, products, cart and orders, plus GitHub Actions CI.
+- ✅ **Tested backend** — auth, products, cart and orders, plus CI on SQLite and PostgreSQL.
 
 ## 🧱 Tech Stack
 
@@ -85,7 +85,14 @@ docker compose exec backend python manage.py createsuperuser
 | 📖 API docs | <http://localhost:8000/api/docs/> |
 | 🛠️ Admin | <http://localhost:8080/admin/> |
 
-Add categories and products from the admin panel to populate the storefront.
+Load demo categories and products:
+
+```bash
+docker compose exec backend python manage.py seed_demo
+```
+
+The command is idempotent and generates placeholder product images locally.
+You can also add catalog items manually in the admin panel.
 
 Stop the stack with `docker compose down`, or wipe the database and uploads with `docker compose down -v`.
 
@@ -96,9 +103,11 @@ See [DOCKER.md](DOCKER.md) for details.
 ### Backend
 
 ```bash
-cd Back
+# Run from the repository root
 python -m venv venv
 venv\Scripts\activate           # macOS/Linux: source venv/bin/activate
+
+cd Back
 pip install -r requirements.txt
 python manage.py migrate
 python manage.py runserver
@@ -123,7 +132,7 @@ Base URL: `http://localhost:8000`
 | **Auth** | `register/` · `login/` · `refresh/` · `logout/` · `me/` · `google/` · `set-password/` · `password-reset/` · `verify-email/` |
 | **Products** | `GET products/` · `GET products/categories/` · `GET products/<uuid>/` |
 | **Cart** | `GET cart/` · `POST cart/items/` · `PATCH/DELETE cart/items/<uuid>/` · `DELETE cart/clear/` |
-| **Orders** | `GET orders/` · `POST orders/create/` · `GET orders/<id>/` |
+| **Orders** | `GET orders/` · `POST orders/create/` · `GET orders/<id>/` · `POST orders/<id>/cancel/` · `PATCH orders/<id>/status/` (staff) |
 
 Full schema and interactive docs at `/api/schema/` and `/api/docs/`.
 
@@ -166,7 +175,7 @@ cd Back
 python manage.py test
 ```
 
-CI runs the backend test suite on every push and pull request via [.github/workflows/backend.yml](.github/workflows/backend.yml).
+CI runs the backend test suite on both SQLite and PostgreSQL 17 on every push and pull request via [.github/workflows/backend.yml](.github/workflows/backend.yml).
 
 ## 🗺️ Roadmap
 
@@ -174,7 +183,7 @@ CI runs the backend test suite on every push and pull request via [.github/workf
 - [ ] Wire checkout to the orders API
 - [ ] Add Google sign-in to the frontend
 - [ ] Add frontend tests
-- [ ] Add demo seed data
+- [x] Add demo seed data
 
 ---
 

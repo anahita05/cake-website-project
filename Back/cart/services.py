@@ -36,6 +36,8 @@ def cart_remove_item(*, user: User, product: Product) -> None:
     CartItem.objects.filter(cart=cart, product=product).delete()
     
 def cart_update_item_quantity(*, user: User, product: Product, quantity: int) -> CartItem:
+    if not product.is_available:
+        raise ValueError("Product is not available.")
     cart = cart_get(user=user)
     cart_item = CartItem.objects.get(cart=cart, product=product)
     cart_item.quantity = quantity

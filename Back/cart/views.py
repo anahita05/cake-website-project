@@ -96,6 +96,11 @@ class CartItemView(APIView):
                 {'error': 'Item not in cart'},
                 status=status.HTTP_404_NOT_FOUND
             )
+        except ValueError as e:
+            return Response(
+                {'error': str(e)},
+                status=status.HTTP_400_BAD_REQUEST
+            )
 
         return Response(
             CartItemOutputSerializer(cart_item, context={'request': request}).data

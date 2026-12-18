@@ -13,16 +13,47 @@ on:
 jobs:
   test:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - db: sqlite
+            postgres_db: ""
+          - db: postgres
+            postgres_db: cakeshop
+
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_DB: cakeshop
+          POSTGRES_USER: cakeshop
+          POSTGRES_PASSWORD: cakeshop
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U cakeshop -d cakeshop"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
     defaults:
       run:
         working-directory: Back
+
+    env:
+      POSTGRES_DB: ${{ matrix.postgres_db }}
+      POSTGRES_USER: cakeshop
+      POSTGRES_PASSWORD: cakeshop
+      POSTGRES_HOST: localhost
+      POSTGRES_PORT: "5432"
 
     steps:
       - uses: actions/checkout@v7
 
       - uses: actions/setup-python@v7
         with:
-          python-version: "3.14"
+          python-version: "3.13"
           cache: pip
           cache-dependency-path: Back/requirements.txt
 
@@ -35,7 +66,7 @@ jobs:
       - name: Migrations are committed
         run: python manage.py makemigrations --check --dry-run
 
-      - name: Tests
+      - name: Tests (${{ matrix.db }})
         run: python manage.py test
 
       - name: Deployment checks

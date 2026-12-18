@@ -154,22 +154,20 @@ Back/
 ### Running the Backend
 
 ```bash
-# 1. Go to the backend folder
-cd Back
-
-# 2. Create and activate a virtual environment
+# 1. From the repository root, create and activate a virtual environment
 python -m venv venv
 .\venv\Scripts\Activate.ps1   # Windows
 # source venv/bin/activate    # macOS / Linux
 
-# 3. Install dependencies
+# 2. Go to the backend folder and install dependencies
+cd Back
 pip install -r requirements.txt
 
-# 4. Apply migrations and create an admin user
+# 3. Apply migrations and create an admin user
 python manage.py migrate
 python manage.py createsuperuser
 
-# 5. Start the API server
+# 4. Start the API server
 python manage.py runserver
 ```
 
