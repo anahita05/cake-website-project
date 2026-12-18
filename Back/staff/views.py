@@ -19,7 +19,11 @@ from accounts.services import (
     staff_set_active,
 )
 from orders.models import Order
-from orders.selectors import staff_order_detail, staff_order_list
+from orders.selectors import (
+    order_dashboard_stats,
+    staff_order_detail,
+    staff_order_list,
+)
 from orders.serializers import (
     OrderStatusInputSerializer,
     StaffOrderDetailSerializer,
@@ -42,6 +46,7 @@ from .pagination import StaffPagination
 from .permissions import IsOwner, IsStaffUser
 from .serializers import (
     StaffCategoryInputSerializer,
+    StaffDashboardOutputSerializer,
     StaffInviteInputSerializer,
     StaffInviteLinkOutputSerializer,
     StaffInviteOutputSerializer,
@@ -426,6 +431,7 @@ class StaffOrderStatusUpdateView(APIView):
             order = order_update_status(
                 order_id=order_id,
                 new_status=serializer.validated_data['status'],
+                actor=request.user,
             )
         except Order.DoesNotExist:
             return Response(
@@ -446,6 +452,24 @@ class StaffOrderStatusUpdateView(APIView):
                 status=status.HTTP_400_BAD_REQUEST,
             )
         return Response(StaffOrderDetailSerializer(order).data)
+
+
+class StaffDashboardView(APIView):
+    permission_classes = [IsStaffUser]
+    throttle_classes = [StaffWriteRateThrottle]
+
+    @extend_schema(
+        summary="Dashboard stats (staff)",
+        description=(
+            "Order counts by status, today's order count and total revenue "
+            "excluding canceled orders."
+        ),
+        tags=["Staff - Dashboard"],
+        responses={200: StaffDashboardOutputSerializer},
+    )
+    def get(self, request):
+        stats = order_dashboard_stats()
+        return Response(StaffDashboardOutputSerializer(stats).data)
 
 
 class StaffMemberListCreateView(APIView):
@@ -552,6 +576,7 @@ class StaffMemberResendInviteView(APIView):
         summary="Resend a staff invite (owner)",
         description="Sends a fresh one-hour set-password link.",
         tags=["Staff - Members"],
+        request=None,
         responses={200: StaffInviteLinkOutputSerializer},
     )
     def post(self, request, member_id):

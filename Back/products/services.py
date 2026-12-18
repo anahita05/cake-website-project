@@ -1,6 +1,8 @@
 from django.db import transaction
 from django.utils.text import slugify
 
+from staff.services import record_audit
+
 from .models import Category, Product
 
 _UNSET = object()
@@ -9,6 +11,38 @@ CATEGORY_SLUG_MAX_LENGTH = Category._meta.get_field('slug').max_length
 
 class CategoryInUseError(Exception):
     pass
+
+
+def _category_snapshot(category: Category) -> dict:
+    return {
+        'name': category.name,
+        'slug': category.slug,
+        'icon': category.icon,
+    }
+
+
+def _product_snapshot(product: Product) -> dict:
+    return {
+        'name': product.name,
+        'description': product.description,
+        'price': str(product.price) if product.price is not None else None,
+        'old_price': (
+            str(product.old_price)
+            if product.old_price is not None
+            else None
+        ),
+        'category': product.category_id,
+        'image': product.image.name if product.image else None,
+        'is_available': product.is_available,
+    }
+
+
+def _changed_fields(before: dict, after: dict) -> dict:
+    return {
+        field: {'from': before[field], 'to': after[field]}
+        for field in before
+        if before[field] != after[field]
+    }
 
 
 def _unique_category_slug(name: str, *, exclude_pk=None) -> str:
@@ -39,6 +73,13 @@ def category_create(*, name: str, icon=None, actor=None) -> Category:
     )
     category.full_clean()
     category.save()
+    record_audit(
+        actor=actor,
+        action='category.create',
+        target_type='category',
+        target_id=category.pk,
+        changes=_category_snapshot(category),
+    )
     return category
 
 
@@ -50,6 +91,7 @@ def category_update(
     icon=_UNSET,
     actor=None,
 ) -> Category:
+    before = _category_snapshot(category)
     if name is not _UNSET:
         name = (name or '').strip()
         if name != category.name:
@@ -63,6 +105,15 @@ def category_update(
         category.icon = icon
     category.full_clean()
     category.save()
+    changes = _changed_fields(before, _category_snapshot(category))
+    if changes:
+        record_audit(
+            actor=actor,
+            action='category.update',
+            target_type='category',
+            target_id=category.pk,
+            changes=changes,
+        )
     return category
 
 
@@ -72,7 +123,16 @@ def category_delete(*, category: Category, actor=None) -> None:
         raise CategoryInUseError(
             'Cannot delete a category that still has products.'
         )
+    snapshot = _category_snapshot(category)
+    category_id = category.pk
     category.delete()
+    record_audit(
+        actor=actor,
+        action='category.delete',
+        target_type='category',
+        target_id=category_id,
+        changes=snapshot,
+    )
 
 
 @transaction.atomic
@@ -98,6 +158,13 @@ def product_create(
     )
     product.full_clean()
     product.save()
+    record_audit(
+        actor=actor,
+        action='product.create',
+        target_type='product',
+        target_id=product.pk,
+        changes=_product_snapshot(product),
+    )
     return product
 
 
@@ -114,6 +181,7 @@ def product_update(
     is_available=_UNSET,
     actor=None,
 ) -> Product:
+    before = _product_snapshot(product)
     if name is not _UNSET:
         product.name = (name or '').strip()
     if description is not _UNSET:
@@ -130,4 +198,13 @@ def product_update(
         product.is_available = is_available
     product.full_clean()
     product.save()
+    changes = _changed_fields(before, _product_snapshot(product))
+    if changes:
+        record_audit(
+            actor=actor,
+            action='product.update',
+            target_type='product',
+            target_id=product.pk,
+            changes=changes,
+        )
     return product

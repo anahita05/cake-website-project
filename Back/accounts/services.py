@@ -17,6 +17,7 @@ from rest_framework_simplejwt.token_blacklist.models import (
 )
 
 from cart.models import Cart
+from staff.services import record_audit
 from .emails import send_staff_invite_email, staff_invite_link
 
 User = get_user_model()
@@ -181,6 +182,19 @@ def staff_invite(
     except Exception:
         # The owner still gets the link in the response as a fallback.
         logger.exception("Could not send staff invite email user=%s", user.pk)
+    record_audit(
+        actor=actor,
+        action='staff.invite',
+        target_type='user',
+        target_id=user.pk,
+        changes={
+            'email': user.email,
+            'username': user.username,
+            'first_name': user.first_name,
+            'last_name': user.last_name,
+            'is_staff': True,
+        },
+    )
     return user, invite_link
 
 
@@ -197,6 +211,13 @@ def staff_resend_invite(*, member: User, actor=None) -> str:
         send_staff_invite_email(member, invite_link=invite_link)
     except Exception:
         logger.exception("Could not resend staff invite email user=%s", member.pk)
+    record_audit(
+        actor=actor,
+        action='staff.resend_invite',
+        target_type='user',
+        target_id=member.pk,
+        changes={'email': member.email},
+    )
     return invite_link
 
 
@@ -227,10 +248,20 @@ def staff_set_active(*, member: User, is_active: bool, actor=None) -> User:
             revoke_all_refresh_tokens(member)
         return member
 
+    previous_active = member.is_active
     member.is_active = is_active
     member.save(update_fields=['is_active'])
     if not is_active:
         revoke_all_refresh_tokens(member)
+    record_audit(
+        actor=actor,
+        action='staff.reactivate' if is_active else 'staff.deactivate',
+        target_type='user',
+        target_id=member.pk,
+        changes={
+            'is_active': {'from': previous_active, 'to': is_active},
+        },
+    )
     return member
 
 

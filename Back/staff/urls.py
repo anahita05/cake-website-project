@@ -55,4 +55,9 @@ urlpatterns = [
         views.StaffMemberResendInviteView.as_view(),
         name='member-resend-invite',
     ),
+    path(
+        'dashboard/',
+        views.StaffDashboardView.as_view(),
+        name='dashboard',
+    ),
 ]

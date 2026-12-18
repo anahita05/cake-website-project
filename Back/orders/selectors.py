@@ -1,5 +1,8 @@
+from decimal import Decimal
+
 from django.contrib.auth import get_user_model
-from django.db.models import Q, QuerySet
+from django.db.models import Count, Q, QuerySet, Sum
+from django.utils import timezone
 from .models import Order
 
 User = get_user_model()
@@ -54,3 +57,29 @@ def staff_order_detail(*, order_id: int) -> Order:
         .prefetch_related('items')
         .get(id=order_id)
     )
+
+
+def order_dashboard_stats(*, today=None) -> dict:
+    """Orders by status, today's order count and non-canceled revenue."""
+    today = today or timezone.localdate()
+    status_rows = (
+        Order.objects.values('status')
+        .annotate(count=Count('id'))
+    )
+    orders_by_status = {
+        choice[0]: 0 for choice in Order.STATUS_CHOICES
+    }
+    for row in status_rows:
+        orders_by_status[row['status']] = row['count']
+
+    today_orders = Order.objects.filter(created_at__date=today).count()
+    revenue = (
+        Order.objects.exclude(status='canceled')
+        .aggregate(total=Sum('total_price'))['total']
+        or Decimal('0.00')
+    )
+    return {
+        'orders_by_status': orders_by_status,
+        'today_orders': today_orders,
+        'revenue': revenue,
+    }

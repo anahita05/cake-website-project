@@ -92,6 +92,7 @@ class OrderCancelView(APIView):
             "approval or confirmed."
         ),
         tags=["Orders"],
+        request=None,
         responses={200: OrderOutputSerializer},
     )
     def post(self, request, order_id):
@@ -131,6 +132,7 @@ class OrderStatusUpdateView(APIView):
             order = order_update_status(
                 order_id=order_id,
                 new_status=serializer.validated_data['status'],
+                actor=request.user,
             )
         except Order.DoesNotExist:
             return Response(

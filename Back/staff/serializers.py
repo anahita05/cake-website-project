@@ -192,7 +192,23 @@ class StaffMemberOutputSerializer(serializers.ModelSerializer):
 class StaffInviteOutputSerializer(StaffMemberOutputSerializer):
     invite_link = serializers.URLField()
 
+    class Meta(StaffMemberOutputSerializer.Meta):
+        fields = StaffMemberOutputSerializer.Meta.fields + ['invite_link']
+        read_only_fields = fields
+
 
 class StaffInviteLinkOutputSerializer(serializers.Serializer):
     message = serializers.CharField()
     invite_link = serializers.URLField()
+
+
+# =============================================================================
+# Dashboard
+# =============================================================================
+
+class StaffDashboardOutputSerializer(serializers.Serializer):
+    orders_by_status = serializers.DictField(
+        child=serializers.IntegerField()
+    )
+    today_orders = serializers.IntegerField()
+    revenue = serializers.DecimalField(max_digits=14, decimal_places=2)
