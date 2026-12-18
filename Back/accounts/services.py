@@ -10,6 +10,10 @@ from django.db import IntegrityError, transaction
 from django.utils.text import slugify
 from google.auth import jwt as google_jwt
 from google.auth.exceptions import TransportError
+from rest_framework_simplejwt.token_blacklist.models import (
+    BlacklistedToken,
+    OutstandingToken,
+)
 
 from cart.models import Cart
 
@@ -59,6 +63,12 @@ class InvalidGoogleCredentialError(Exception):
     pass
 
 
+def revoke_all_refresh_tokens(user) -> None:
+    """Blacklist every refresh token issued to this user."""
+    for token in OutstandingToken.objects.filter(user=user):
+        BlacklistedToken.objects.get_or_create(token=token)
+
+
 def verify_google_credential(credential: str) -> dict:
     if not settings.GOOGLE_OAUTH_CLIENT_ID:
         raise ImproperlyConfigured("GOOGLE_OAUTH_CLIENT_ID is not configured.")
@@ -89,6 +99,10 @@ class GoogleEmailAlreadyRegistered(Exception):
     pass
 
 
+class StaffGoogleLoginNotAllowed(Exception):
+    pass
+
+
 def user_get_or_create_from_google(
     *, google_id: str, email: str, username: str
 ) -> User:
@@ -98,6 +112,8 @@ def user_get_or_create_from_google(
         with transaction.atomic():
             existing = User.objects.select_for_update().filter(google_id=google_id).first()
             if existing is not None:
+                if existing.is_staff:
+                    raise StaffGoogleLoginNotAllowed()
                 return existing
 
             email_user = (
@@ -106,6 +122,8 @@ def user_get_or_create_from_google(
                 .first()
             )
             if email_user is not None:
+                if email_user.is_staff:
+                    raise StaffGoogleLoginNotAllowed()
                 if not settings.ALLOW_GOOGLE_ACCOUNT_LINKING:
                     raise GoogleEmailAlreadyRegistered()
                 if email_user.google_id and email_user.google_id != google_id:

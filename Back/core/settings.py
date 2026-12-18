@@ -96,6 +96,7 @@ INSTALLED_APPS = [
     'products',
     'cart',
     'orders',
+    'staff',
 ]
 
 
@@ -247,6 +248,7 @@ REST_FRAMEWORK = {
         'password_reset': '3/hour',
         'verification': '10/hour',
         'sensitive': '10/hour',
+        'staff_write': '120/hour',
     },
 }
 

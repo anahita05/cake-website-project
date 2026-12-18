@@ -715,3 +715,128 @@ class EmailVerificationTests(APITestCase):
         self.assertEqual(res.status_code, 200)
         self.assertEqual(len(mail.outbox), 0)
 
+
+
+# =============================================================================
+# Staff role plumbing
+# =============================================================================
+
+@override_settings(
+    CACHES={"default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache"}},
+    CORS_ALLOWED_ORIGINS=[TRUSTED_ORIGIN],
+    CSRF_TRUSTED_ORIGINS=[TRUSTED_ORIGIN],
+    EMAIL_BACKEND="django.core.mail.backends.locmem.EmailBackend",
+    REQUIRE_EMAIL_VERIFICATION=False,
+)
+class StaffRoleTests(APITestCase):
+    def setUp(self):
+        cache.clear()
+        mail.outbox.clear()
+
+    def make_user(self, email, username, **extra):
+        return User.objects.create_user(
+            username=username,
+            email=email,
+            password=PASSWORD,
+            **extra,
+        )
+
+    def login(self, email):
+        return self.client.post(
+            LOGIN,
+            {"email": email, "password": PASSWORD},
+            format="json",
+        )
+
+    def test_user_object_includes_role_flags(self):
+        self.make_user("customer@example.com", "Customer")
+        res = self.login("customer@example.com")
+        self.assertEqual(res.status_code, 200)
+        self.assertFalse(res.data["is_staff"])
+        self.assertFalse(res.data["is_owner"])
+
+        self.make_user("staff@example.com", "Staff", is_staff=True)
+        res = self.login("staff@example.com")
+        self.assertEqual(res.status_code, 200)
+        self.assertTrue(res.data["is_staff"])
+        self.assertFalse(res.data["is_owner"])
+
+        User.objects.create_superuser(
+            username="Owner", email="owner@example.com", password=PASSWORD
+        )
+        res = self.login("owner@example.com")
+        self.assertEqual(res.status_code, 200)
+        self.assertTrue(res.data["is_staff"])
+        self.assertTrue(res.data["is_owner"])
+
+    def test_me_includes_role_flags(self):
+        owner = User.objects.create_superuser(
+            username="Owner", email="owner@example.com", password=PASSWORD
+        )
+        self.client.force_authenticate(user=owner)
+        res = self.client.get(ME)
+        self.assertEqual(res.status_code, 200)
+        self.assertTrue(res.data["is_staff"])
+        self.assertTrue(res.data["is_owner"])
+
+    def test_customer_login_creates_cart(self):
+        from cart.models import Cart
+
+        user = self.make_user("customer@example.com", "Customer")
+        res = self.login("customer@example.com")
+        self.assertEqual(res.status_code, 200)
+        self.assertTrue(Cart.objects.filter(user=user).exists())
+
+    def test_staff_login_does_not_create_cart(self):
+        from cart.models import Cart
+
+        staff = self.make_user(
+            "staff@example.com", "Staff", is_staff=True, email_verified=True
+        )
+        res = self.login("staff@example.com")
+        self.assertEqual(res.status_code, 200)
+        self.assertFalse(Cart.objects.filter(user=staff).exists())
+
+    @patch("accounts.views.verify_google_credential")
+    def test_google_login_blocked_for_staff_email(self, verify):
+        from cart.models import Cart
+
+        staff = self.make_user(
+            "staff@example.com", "Staff", is_staff=True, email_verified=True
+        )
+        verify.return_value = {
+            "sub": "g-staff",
+            "email": "staff@example.com",
+            "email_verified": True,
+            "name": "Staff",
+        }
+        res = self.client.post(GOOGLE, {"credential": "x"}, format="json")
+        self.assertEqual(res.status_code, 403)
+        self.assertIn("email and password", res.data["error"])
+
+        staff.refresh_from_db()
+        self.assertIsNone(staff.google_id)
+        self.assertFalse(Cart.objects.filter(user=staff).exists())
+
+    @patch("accounts.views.verify_google_credential")
+    def test_google_login_blocked_for_linked_staff_account(self, verify):
+        staff = self.make_user(
+            "staff@example.com",
+            "Staff",
+            is_staff=True,
+            email_verified=True,
+            google_id="g-staff",
+        )
+        verify.return_value = {
+            "sub": "g-staff",
+            "email": "staff@example.com",
+            "email_verified": True,
+            "name": "Staff",
+        }
+        res = self.client.post(GOOGLE, {"credential": "x"}, format="json")
+        self.assertEqual(res.status_code, 403)
+        self.assertFalse(
+            self.client.cookies.get("access_token", None)
+            and self.client.cookies["access_token"].value
+        )
+        self.assertTrue(User.objects.filter(pk=staff.pk).exists())

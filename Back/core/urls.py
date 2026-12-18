@@ -19,6 +19,7 @@ urlpatterns = [
     path('api/products/', include('products.urls')),
     path('api/cart/', include('cart.urls')),
     path('api/orders/', include('orders.urls')),
+    path('api/staff/', include('staff.urls')),
 
     # API Documentation (public; the global default permission is
     # IsAuthenticated, which would otherwise lock out the docs/schema).

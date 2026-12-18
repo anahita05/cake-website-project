@@ -151,6 +151,8 @@ class ProfileUpdateInputSerializer(serializers.ModelSerializer):
 # =============================================================================
 
 class UserOutputSerializer(serializers.ModelSerializer):
+    is_owner = serializers.BooleanField(source='is_superuser', read_only=True)
+
     class Meta:
         model = User
         fields = [
@@ -161,8 +163,19 @@ class UserOutputSerializer(serializers.ModelSerializer):
             'first_name',
             'last_name',
             'email_verified',
+            'is_staff',
+            'is_owner',
         ]
-        read_only_fields = fields
+        read_only_fields = [
+            'id',
+            'username',
+            'email',
+            'phone_number',
+            'first_name',
+            'last_name',
+            'email_verified',
+            'is_staff',
+        ]
 
 
 class MessageOutputSerializer(serializers.Serializer):
