@@ -95,8 +95,13 @@ class ProductTests(APITestCase):
         )
         self.assertEqual(item["price"], "24.50")
         self.assertEqual(item["old_price"], "30.00")
+        self.assertEqual(
+            set(item["category"]), {"id", "name", "slug", "icon"}
+        )
+        self.assertEqual(item["category"]["id"], self.cakes.id)
         self.assertEqual(item["category"]["name"], "Cakes")
         self.assertEqual(item["category"]["slug"], "cakes")
+        self.assertEqual(item["category"]["icon"], "cake")
         self.assertTrue(item["is_available"])
 
     # --- detail -----------------------------------------------------------
@@ -125,7 +130,19 @@ class ProductTests(APITestCase):
         self.assertEqual(res.status_code, 200)
         by_slug = {item["slug"]: item for item in res.data}
         self.assertEqual(set(by_slug), {"cakes", "cupcakes"})
+        self.assertEqual(
+            set(by_slug["cakes"]), {"id", "name", "slug", "icon"}
+        )
+        self.assertEqual(by_slug["cakes"]["id"], self.cakes.id)
         self.assertEqual(by_slug["cakes"]["name"], "Cakes")
+        self.assertEqual(by_slug["cakes"]["icon"], "cake")
+        self.assertEqual(by_slug["cupcakes"]["icon"], "cupcake")
+
+    def test_category_without_icon_returns_null(self):
+        Category.objects.create(name="Breads", slug="breads")
+        res = self.client.get(CATEGORIES)
+        item = next(i for i in res.data if i["slug"] == "breads")
+        self.assertIsNone(item["icon"])
 
     def test_product_without_image_has_null_image(self):
         product = Product.objects.create(

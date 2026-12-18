@@ -10,7 +10,7 @@ from .models import Category, Product
 class CategoryOutputSerializer(serializers.ModelSerializer):
     class Meta:
         model = Category
-        fields = ['name', 'slug']
+        fields = ['id', 'name', 'slug', 'icon']
 
 
 class ProductOutputSerializer(serializers.ModelSerializer):
