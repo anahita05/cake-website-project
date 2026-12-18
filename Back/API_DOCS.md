@@ -309,7 +309,7 @@ Public — no auth, no cookies needed.
 | ------ | -------------------------- | ------------------------------ |
 | GET    | `/api/products/`           | all available products         |
 | GET    | `/api/products/?category=<slug>` | filter by category slug  |
-| GET    | `/api/products/categories/`| `[{name, slug}]`               |
+| GET    | `/api/products/categories/`| `[{id, name, slug, icon}]`     |
 | GET    | `/api/products/<uuid>/`    | one product, with description  |
 
 Product (list item):
@@ -321,10 +321,12 @@ Product (list item):
   "price": "24.50",
   "old_price": "30.00",
   "image": "http://127.0.0.1:8000/media/products/chocolate.jpg",
-  "category": { "name": "Chocolate", "slug": "chocolate" },
+  "category": { "id": 1, "name": "Chocolate", "slug": "chocolate", "icon": "cake" },
   "is_available": true
 }
 ```
+
+`icon` is nullable.
 
 Product (detail) adds:
 
@@ -352,6 +354,10 @@ Auth required. `401` means signed out.
 
 `quantity` is 1–100 and defaults to `1` when adding.
 
+If a product becomes unavailable after it was added, `PATCH` returns `400`
+with `{"error": "Product is not available."}`. `DELETE` still removes the
+item from the cart.
+
 Cart:
 
 ```json
@@ -377,16 +383,27 @@ Cart:
 
 Auth required.
 
-| Method | Path                    | Body                                                                 | Success |
-| ------ | ----------------------- | -------------------------------------------------------------------- | ------- |
-| GET    | `/api/orders/`          | none                                                                 | `200` list (newest first) |
-| POST   | `/api/orders/create/`   | `{full_name, phone_number, city, delivery_address, payment_method, notes?}` | `201` order |
-| GET    | `/api/orders/<id>/`     | none                                                                 | `200` order |
+| Method | Path                           | Body                                                                 | Success |
+| ------ | ------------------------------ | -------------------------------------------------------------------- | ------- |
+| GET    | `/api/orders/`                 | none                                                                 | `200` list (newest first) |
+| POST   | `/api/orders/create/`          | `{full_name, phone_number, city, delivery_address, payment_method, notes?}` | `201` order |
+| GET    | `/api/orders/<id>/`            | none                                                                 | `200` order |
+| POST   | `/api/orders/<id>/cancel/`     | none                                                                 | `200` canceled order |
+| PATCH  | `/api/orders/<id>/status/`     | `{status}`                                                           | `200` order (staff only) |
 
 - `payment_method`: `"cash"`, `"card"`, or `"online"`.
 - `notes` is optional, may be blank.
 - Creating an order uses the **current cart** and clears it.
 - `400` → cart is empty: `{"error": "..."}`.
+- `400` → a cart product is no longer available:
+  `{"error": "Some products are no longer available: ..."}`. No order is
+  created and the cart is left unchanged.
+- `POST .../cancel/`: customers can cancel their own orders while status is
+  `waiting_for_approval` or `confirmed`. Any later status (or an already
+  canceled order) returns `400`. Another user's order returns `404`.
+- `PATCH .../status/`: staff only (`403` for other signed-in users). Staff can
+  set any valid status; an invalid value returns `400` with a `status` field
+  error. Unknown order returns `404`.
 
 Order:
 
@@ -499,4 +516,6 @@ DELETE /api/cart/clear/
 GET    /api/orders/
 POST   /api/orders/create/               {full_name, phone_number, city, delivery_address, payment_method, notes?}
 GET    /api/orders/<id>/
+POST   /api/orders/<id>/cancel/
+PATCH  /api/orders/<id>/status/          {status}  (staff only)
 ```

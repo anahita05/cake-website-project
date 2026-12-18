@@ -20,7 +20,15 @@ Create an admin user (first run only):
 docker compose exec backend python manage.py createsuperuser
 ```
 
-Then add categories and products at http://localhost:8080/admin/.
+Load demo categories and products:
+
+```bash
+docker compose exec backend python manage.py seed_demo
+```
+
+The command is safe to rerun and generates placeholder images in the media
+volume. You can still add or edit categories and products at
+http://localhost:8080/admin/.
 
 ## Stop
 
