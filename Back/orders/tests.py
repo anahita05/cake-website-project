@@ -267,10 +267,12 @@ class OrderTests(APITestCase):
         )
 
     # --- staff status -----------------------------------------------------
-    def test_staff_can_set_any_valid_status(self):
+    def test_staff_can_advance_order_through_allowed_statuses(self):
         order_id = self.make_order()
         self.auth(self.staff_user)
-        for status_value, _ in Order.STATUS_CHOICES:
+        for status_value in (
+            "confirmed", "preparing", "out_for_delivery", "delivered"
+        ):
             res = self.client.patch(
                 self.status_url(order_id),
                 {"status": status_value},
@@ -279,6 +281,19 @@ class OrderTests(APITestCase):
             self.assertEqual(res.status_code, 200)
             self.assertEqual(res.data["status"], status_value)
             self.assertEqual(Order.objects.get(pk=order_id).status, status_value)
+
+    def test_staff_status_update_rejects_forbidden_transition(self):
+        order_id = self.make_order()
+        Order.objects.filter(pk=order_id).update(status="delivered")
+        self.auth(self.staff_user)
+        res = self.client.patch(
+            self.status_url(order_id),
+            {"status": "canceled"},
+            format="json",
+        )
+        self.assertEqual(res.status_code, 409)
+        self.assertEqual(res.data["allowed_next_statuses"], [])
+        self.assertEqual(Order.objects.get(pk=order_id).status, "delivered")
 
     def test_staff_status_update_rejects_invalid_status(self):
         order_id = self.make_order()

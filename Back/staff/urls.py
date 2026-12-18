@@ -26,6 +26,16 @@ urlpatterns = [
         name='category-detail',
     ),
     path(
+        'orders/',
+        views.StaffOrderListView.as_view(),
+        name='order-list',
+    ),
+    path(
+        'orders/<int:order_id>/',
+        views.StaffOrderDetailView.as_view(),
+        name='order-detail',
+    ),
+    path(
         'orders/<int:order_id>/status/',
         views.StaffOrderStatusUpdateView.as_view(),
         name='order-status',

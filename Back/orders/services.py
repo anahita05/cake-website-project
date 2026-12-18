@@ -8,6 +8,33 @@ from .selectors import order_detail
 
 User = get_user_model()
 
+ORDER_STATUS_TRANSITIONS = {
+    'waiting_for_approval': ('confirmed', 'canceled'),
+    'confirmed': ('preparing', 'canceled'),
+    'preparing': ('out_for_delivery', 'canceled'),
+    'out_for_delivery': ('delivered', 'canceled'),
+    'delivered': (),
+    'canceled': (),
+}
+
+
+class InvalidOrderTransition(ValueError):
+    """Raised when a status change is not part of the order flow."""
+
+    def __init__(self, current_status: str, new_status: str):
+        self.current_status = current_status
+        self.new_status = new_status
+        self.allowed_next_statuses = order_allowed_next_statuses(current_status)
+        super().__init__(
+            f"Cannot change order status from '{current_status}' "
+            f"to '{new_status}'."
+        )
+
+
+def order_allowed_next_statuses(status: str) -> list[str]:
+    return list(ORDER_STATUS_TRANSITIONS.get(status, ()))
+
+
 @transaction.atomic
 def order_create_from_cart(*, 
     user: User,
@@ -72,17 +99,24 @@ def order_create_from_cart(*,
 CUSTOMER_CANCELABLE_STATUSES = ('waiting_for_approval', 'confirmed')
 
 
+@transaction.atomic
 def order_update_status(*, order_id: int, new_status: str) -> Order:
     valid_statuses = [choice[0] for choice in Order.STATUS_CHOICES]
     if new_status not in valid_statuses:
         raise ValueError(f"Invalid status: {new_status}")
-    order = Order.objects.get(id=order_id)
+
+    order = Order.objects.select_for_update().get(id=order_id)
+    allowed = order_allowed_next_statuses(order.status)
+    if new_status not in allowed:
+        raise InvalidOrderTransition(order.status, new_status)
+
     order.status = new_status
     order.updated_at = timezone.now()
     order.save(update_fields=['status', 'updated_at'])
     return Order.objects.prefetch_related('items').get(pk=order.pk)
 
 
+@transaction.atomic
 def order_cancel_by_customer(*, order_id: int, user: User) -> Order:
     order = order_detail(order_id=order_id, user=user)
     if order.status not in CUSTOMER_CANCELABLE_STATUSES:

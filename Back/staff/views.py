@@ -1,6 +1,7 @@
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import IntegrityError
 from django.db.models import ProtectedError
+from django.utils.dateparse import parse_date
 from drf_spectacular.utils import extend_schema
 from rest_framework import status
 from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
@@ -8,8 +9,13 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from orders.models import Order
-from orders.serializers import OrderOutputSerializer, OrderStatusInputSerializer
-from orders.services import order_update_status
+from orders.selectors import staff_order_detail, staff_order_list
+from orders.serializers import (
+    OrderStatusInputSerializer,
+    StaffOrderDetailSerializer,
+    StaffOrderListSerializer,
+)
+from orders.services import InvalidOrderTransition, order_update_status
 from products.models import Category, Product
 from products.selectors import staff_product_detail, staff_product_list
 from products.serializers import CategoryOutputSerializer
@@ -297,16 +303,99 @@ class StaffCategoryDetailView(APIView):
         return Response(status=status.HTTP_204_NO_CONTENT)
 
 
+class StaffOrderListView(APIView):
+    permission_classes = [IsStaffUser]
+    throttle_classes = [StaffWriteRateThrottle]
+
+    @extend_schema(
+        summary="List all orders (staff)",
+        description=(
+            "All customers' orders, newest first. Supports ?status=, "
+            "?search= (id, name, phone), ?date_from=, ?date_to= "
+            "(YYYY-MM-DD) and pagination."
+        ),
+        tags=["Staff - Orders"],
+        responses={200: StaffOrderListSerializer(many=True)},
+    )
+    def get(self, request):
+        status_filter = request.query_params.get('status') or None
+        valid_statuses = [choice[0] for choice in Order.STATUS_CHOICES]
+        if status_filter and status_filter not in valid_statuses:
+            return Response(
+                {'status': ['Invalid status.']},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        date_from = None
+        date_to = None
+        raw_date_from = request.query_params.get('date_from')
+        raw_date_to = request.query_params.get('date_to')
+        if raw_date_from:
+            date_from = parse_date(raw_date_from)
+            if date_from is None:
+                return Response(
+                    {'date_from': ['Use YYYY-MM-DD.']},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+        if raw_date_to:
+            date_to = parse_date(raw_date_to)
+            if date_to is None:
+                return Response(
+                    {'date_to': ['Use YYYY-MM-DD.']},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+        if date_from is not None and date_to is not None and date_from > date_to:
+            return Response(
+                {'date_to': ['Must be on or after date_from.']},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        orders = staff_order_list(
+            status=status_filter,
+            search=request.query_params.get('search') or None,
+            date_from=date_from,
+            date_to=date_to,
+        )
+        paginator = StaffPagination()
+        page = paginator.paginate_queryset(orders, request, view=self)
+        serializer = StaffOrderListSerializer(page, many=True)
+        return paginator.get_paginated_response(serializer.data)
+
+
+class StaffOrderDetailView(APIView):
+    permission_classes = [IsStaffUser]
+    throttle_classes = [StaffWriteRateThrottle]
+
+    @extend_schema(
+        summary="Get order detail (staff)",
+        description="Includes items, customer info and allowed_next_statuses.",
+        tags=["Staff - Orders"],
+        responses={200: StaffOrderDetailSerializer},
+    )
+    def get(self, request, order_id):
+        try:
+            order = staff_order_detail(order_id=order_id)
+        except Order.DoesNotExist:
+            return Response(
+                {'error': 'Order not found'},
+                status=status.HTTP_404_NOT_FOUND,
+            )
+        return Response(StaffOrderDetailSerializer(order).data)
+
+
 class StaffOrderStatusUpdateView(APIView):
     permission_classes = [IsStaffUser]
     throttle_classes = [StaffWriteRateThrottle]
 
     @extend_schema(
         summary="Update order status (staff)",
-        description="Staff can update an order's status.",
+        description=(
+            "Move an order to an allowed next status. Invalid transitions "
+            "return 409 with the allowed_next_statuses."
+        ),
         tags=["Staff - Orders"],
         request=OrderStatusInputSerializer,
-        responses={200: OrderOutputSerializer},
+        responses={200: StaffOrderDetailSerializer, 409: None},
     )
     def patch(self, request, order_id):
         serializer = OrderStatusInputSerializer(data=request.data)
@@ -322,9 +411,17 @@ class StaffOrderStatusUpdateView(APIView):
                 {'error': 'Order not found'},
                 status=status.HTTP_404_NOT_FOUND,
             )
+        except InvalidOrderTransition as exc:
+            return Response(
+                {
+                    'error': str(exc),
+                    'allowed_next_statuses': exc.allowed_next_statuses,
+                },
+                status=status.HTTP_409_CONFLICT,
+            )
         except ValueError as exc:
             return Response(
                 {'error': str(exc)},
                 status=status.HTTP_400_BAD_REQUEST,
             )
-        return Response(OrderOutputSerializer(order).data)
+        return Response(StaffOrderDetailSerializer(order).data)
