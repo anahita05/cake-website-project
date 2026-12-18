@@ -15,6 +15,12 @@ class OrderCreateInputSerializer(serializers.Serializer):
     notes = serializers.CharField(required=False, allow_blank=True, default='')
 
 
+class OrderStatusInputSerializer(serializers.Serializer):
+    status = serializers.ChoiceField(
+        choices=[choice[0] for choice in Order.STATUS_CHOICES]
+    )
+
+
 # =============================================================================
 # Output Serializers
 # =============================================================================

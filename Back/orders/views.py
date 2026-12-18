@@ -1,12 +1,16 @@
 from rest_framework.views import APIView
 from rest_framework.response import Response
 from rest_framework import status
-from rest_framework.permissions import IsAuthenticated
+from rest_framework.permissions import IsAuthenticated, IsAdminUser
 from drf_spectacular.utils import extend_schema
 from .models import Order
-from .services import order_create_from_cart
+from .services import order_create_from_cart, order_cancel_by_customer, order_update_status
 from .selectors import order_list, order_detail
-from .serializers import OrderOutputSerializer, OrderCreateInputSerializer
+from .serializers import (
+    OrderOutputSerializer,
+    OrderCreateInputSerializer,
+    OrderStatusInputSerializer,
+)
 
 
 class OrderListView(APIView):
@@ -69,5 +73,65 @@ class OrderDetailView(APIView):
             return Response(
                 {'error': 'Order not found'},
                 status=status.HTTP_404_NOT_FOUND
+            )
+        return Response(OrderOutputSerializer(order).data)
+
+
+class OrderCancelView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    @extend_schema(
+        summary="Cancel order",
+        description=(
+            "Cancels one of the current user's orders while it is waiting for "
+            "approval or confirmed."
+        ),
+        tags=["Orders"],
+        responses={200: OrderOutputSerializer},
+    )
+    def post(self, request, order_id):
+        try:
+            order = order_cancel_by_customer(order_id=order_id, user=request.user)
+        except Order.DoesNotExist:
+            return Response(
+                {'error': 'Order not found'},
+                status=status.HTTP_404_NOT_FOUND
+            )
+        except ValueError as e:
+            return Response(
+                {'error': str(e)},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+        return Response(OrderOutputSerializer(order).data)
+
+
+class OrderStatusUpdateView(APIView):
+    permission_classes = [IsAdminUser]
+
+    @extend_schema(
+        summary="Update order status (staff only)",
+        description="Staff can set any valid order status.",
+        tags=["Orders"],
+        request=OrderStatusInputSerializer,
+        responses={200: OrderOutputSerializer},
+    )
+    def patch(self, request, order_id):
+        serializer = OrderStatusInputSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+
+        try:
+            order = order_update_status(
+                order_id=order_id,
+                new_status=serializer.validated_data['status'],
+            )
+        except Order.DoesNotExist:
+            return Response(
+                {'error': 'Order not found'},
+                status=status.HTTP_404_NOT_FOUND
+            )
+        except ValueError as e:
+            return Response(
+                {'error': str(e)},
+                status=status.HTTP_400_BAD_REQUEST
             )
         return Response(OrderOutputSerializer(order).data)

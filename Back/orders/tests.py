@@ -41,6 +41,12 @@ class OrderTests(APITestCase):
         self.other_user = User.objects.create_user(
             username="ali", email="ali@example.com", password="Str0ng-Passw0rd!"
         )
+        self.staff_user = User.objects.create_user(
+            username="admin",
+            email="admin@example.com",
+            password="Str0ng-Passw0rd!",
+            is_staff=True,
+        )
         self.category = Category.objects.create(name="Cakes", slug="cakes")
         self.product = Product.objects.create(
             name="Chocolate Dream",
@@ -187,3 +193,108 @@ class OrderTests(APITestCase):
     def test_detail_unknown_order_is_404(self):
         self.auth()
         self.assertEqual(self.client.get(order_url(999999)).status_code, 404)
+
+    # --- customer cancel --------------------------------------------------
+    def make_order(self):
+        self.add_to_cart()
+        self.auth()
+        res = self.create_order()
+        self.assertEqual(res.status_code, 201)
+        return res.data["id"]
+
+    def cancel_url(self, order_id):
+        return f"{order_url(order_id)}cancel/"
+
+    def status_url(self, order_id):
+        return f"{order_url(order_id)}status/"
+
+    def test_customer_can_cancel_waiting_order(self):
+        order_id = self.make_order()
+        res = self.client.post(self.cancel_url(order_id))
+        self.assertEqual(res.status_code, 200)
+        self.assertEqual(res.data["status"], "canceled")
+        self.assertEqual(Order.objects.get(pk=order_id).status, "canceled")
+
+    def test_customer_can_cancel_confirmed_order(self):
+        order_id = self.make_order()
+        Order.objects.filter(pk=order_id).update(status="confirmed")
+
+        res = self.client.post(self.cancel_url(order_id))
+        self.assertEqual(res.status_code, 200)
+        self.assertEqual(res.data["status"], "canceled")
+
+    def test_customer_cannot_cancel_after_preparation_started(self):
+        order_id = self.make_order()
+        for status_value in (
+            "preparing", "out_for_delivery", "delivered", "canceled"
+        ):
+            Order.objects.filter(pk=order_id).update(status=status_value)
+            res = self.client.post(self.cancel_url(order_id))
+            self.assertEqual(res.status_code, 400)
+            self.assertIn("error", res.data)
+            self.assertEqual(Order.objects.get(pk=order_id).status, status_value)
+
+    def test_cancel_other_users_order_is_404(self):
+        order_id = self.make_order()
+        self.auth(self.other_user)
+        res = self.client.post(self.cancel_url(order_id))
+        self.assertEqual(res.status_code, 404)
+        self.assertEqual(Order.objects.get(pk=order_id).status, "waiting_for_approval")
+
+    def test_cancel_unknown_order_is_404(self):
+        self.auth()
+        self.assertEqual(
+            self.client.post(self.cancel_url(999999)).status_code, 404
+        )
+
+    def test_cancel_requires_auth(self):
+        self.assertEqual(
+            self.client.post(self.cancel_url(1)).status_code, 401
+        )
+
+    # --- staff status -----------------------------------------------------
+    def test_staff_can_set_any_valid_status(self):
+        order_id = self.make_order()
+        self.auth(self.staff_user)
+        for status_value, _ in Order.STATUS_CHOICES:
+            res = self.client.patch(
+                self.status_url(order_id),
+                {"status": status_value},
+                format="json",
+            )
+            self.assertEqual(res.status_code, 200)
+            self.assertEqual(res.data["status"], status_value)
+            self.assertEqual(Order.objects.get(pk=order_id).status, status_value)
+
+    def test_staff_status_update_rejects_invalid_status(self):
+        order_id = self.make_order()
+        self.auth(self.staff_user)
+        res = self.client.patch(
+            self.status_url(order_id), {"status": "shipped"}, format="json"
+        )
+        self.assertEqual(res.status_code, 400)
+        self.assertIn("status", res.data)
+        self.assertEqual(Order.objects.get(pk=order_id).status, "waiting_for_approval")
+
+    def test_non_staff_cannot_update_status(self):
+        order_id = self.make_order()
+        res = self.client.patch(
+            self.status_url(order_id), {"status": "confirmed"}, format="json"
+        )
+        self.assertEqual(res.status_code, 403)
+        self.assertEqual(Order.objects.get(pk=order_id).status, "waiting_for_approval")
+
+    def test_status_update_requires_auth(self):
+        self.assertEqual(
+            self.client.patch(
+                self.status_url(1), {"status": "confirmed"}, format="json"
+            ).status_code,
+            401,
+        )
+
+    def test_staff_status_update_unknown_order_is_404(self):
+        self.auth(self.staff_user)
+        res = self.client.patch(
+            self.status_url(999999), {"status": "confirmed"}, format="json"
+        )
+        self.assertEqual(res.status_code, 404)

@@ -1,8 +1,10 @@
 from django.db import transaction
+from django.utils import timezone
 from django.contrib.auth import get_user_model
 from .models import Order, OrderItem
 from cart.selectors import cart_get
 from cart.services import cart_clear
+from .selectors import order_detail
 
 User = get_user_model()
 
@@ -57,11 +59,25 @@ def order_create_from_cart(*,
     return Order.objects.prefetch_related('items').get(pk=order.pk)
 
 
+CUSTOMER_CANCELABLE_STATUSES = ('waiting_for_approval', 'confirmed')
+
+
 def order_update_status(*, order_id: int, new_status: str) -> Order:
     valid_statuses = [choice[0] for choice in Order.STATUS_CHOICES]
     if new_status not in valid_statuses:
         raise ValueError(f"Invalid status: {new_status}")
     order = Order.objects.get(id=order_id)
     order.status = new_status
-    order.save(update_fields=['status'])
+    order.updated_at = timezone.now()
+    order.save(update_fields=['status', 'updated_at'])
+    return Order.objects.prefetch_related('items').get(pk=order.pk)
+
+
+def order_cancel_by_customer(*, order_id: int, user: User) -> Order:
+    order = order_detail(order_id=order_id, user=user)
+    if order.status not in CUSTOMER_CANCELABLE_STATUSES:
+        raise ValueError("Order can no longer be canceled.")
+    order.status = 'canceled'
+    order.updated_at = timezone.now()
+    order.save(update_fields=['status', 'updated_at'])
     return order
