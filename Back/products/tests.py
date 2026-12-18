@@ -1,7 +1,12 @@
 from decimal import Decimal
+from io import StringIO
+from pathlib import Path
+import tempfile
 
 from django.core.cache import cache
+from django.core.management import call_command
 from django.test import override_settings
+from PIL import Image
 from rest_framework.test import APITestCase
 
 from .models import Category, Product
@@ -132,3 +137,45 @@ class ProductTests(APITestCase):
         res = self.client.get(PRODUCTS)
         item = next(i for i in res.data if i["id"] == str(product.id))
         self.assertIsNone(item["image"])
+
+
+@override_settings(
+    CACHES={"default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache"}},
+)
+class SeedDemoCommandTests(APITestCase):
+    def test_seed_is_idempotent_and_generates_placeholder_images(self):
+        with tempfile.TemporaryDirectory() as media_root, override_settings(
+            MEDIA_ROOT=media_root
+        ):
+            out = StringIO()
+            call_command("seed_demo", stdout=out)
+            self.assertIn("Demo data ready", out.getvalue())
+            self.assertEqual(Category.objects.count(), 4)
+            self.assertEqual(Product.objects.count(), 8)
+
+            first_ids = set(Product.objects.values_list("id", flat=True))
+            for product in Product.objects.all():
+                image_path = Path(media_root) / product.image.name
+                self.assertTrue(image_path.is_file(), product.name)
+                with Image.open(image_path) as image:
+                    self.assertEqual(image.size, (800, 600))
+                    self.assertEqual(image.format, "JPEG")
+
+            call_command("seed_demo", stdout=StringIO())
+            self.assertEqual(Category.objects.count(), 4)
+            self.assertEqual(Product.objects.count(), 8)
+            self.assertEqual(
+                set(Product.objects.values_list("id", flat=True)), first_ids
+            )
+
+    def test_seeded_catalog_is_publicly_listed(self):
+        with tempfile.TemporaryDirectory() as media_root, override_settings(
+            MEDIA_ROOT=media_root
+        ):
+            call_command("seed_demo", stdout=StringIO())
+            res = self.client.get(PRODUCTS)
+            self.assertEqual(res.status_code, 200)
+            self.assertEqual(len(res.data), 8)
+            for item in res.data:
+                self.assertTrue(item["is_available"])
+                self.assertTrue(item["image"].startswith("http://testserver/media/"))
