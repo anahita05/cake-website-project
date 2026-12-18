@@ -83,7 +83,9 @@ Every auth endpoint that returns a user returns this shape:
   "phone_number": "+1 555 0100",
   "first_name": "Sara",
   "last_name": "Ahmadi",
-  "email_verified": true
+  "email_verified": true,
+  "is_staff": false,
+  "is_owner": false
 }
 ```
 
@@ -95,6 +97,9 @@ Every auth endpoint that returns a user returns this shape:
 - Emails are always stored lowercase; `User@Example.com` and
   `user@example.com` are the same account.
 - `email` and `username` cannot be changed through the API.
+- `is_staff` is `true` for staff-panel accounts. `is_owner` is `true` for
+  owners (superusers), who are also staff. Only owners can use the owner-only
+  staff/member endpoints (see [Staff panel](#8-staff-panel)).
 
 ---
 
@@ -172,6 +177,8 @@ not too common, not too similar to the username/email.
 - `403` → `{"error": "Please verify your email address before signing in.", "code": "email_not_verified"}`.
   Show a "check your inbox" screen and offer `resend-verification/`.
 - `429` → more than 5 attempts per minute from one IP.
+- Staff sign-ins return `is_staff: true` (and `is_owner: true` for owners) and
+  do **not** create a cart.
 
 ### POST `google/`
 
@@ -181,6 +188,8 @@ not too common, not too similar to the username/email.
 
 - `200` → user object + cookies (always the persistent 7-day cookie).
 - `401` → invalid Google credential.
+- `403` → `{"error": "Staff accounts must sign in with email and password."}`.
+  Staff-panel accounts cannot use Google sign-in.
 - `409` → the email is already tied to a **different** Google account, or the
   backend has `ALLOW_GOOGLE_ACCOUNT_LINKING=false`. With the default
   (linking on), an existing password account with the same verified email is
@@ -401,9 +410,11 @@ Auth required.
 - `POST .../cancel/`: customers can cancel their own orders while status is
   `waiting_for_approval` or `confirmed`. Any later status (or an already
   canceled order) returns `400`. Another user's order returns `404`.
-- `PATCH .../status/`: staff only (`403` for other signed-in users). Staff can
-  set any valid status; an invalid value returns `400` with a `status` field
-  error. Unknown order returns `404`.
+- `PATCH .../status/`: staff only (`403` for other signed-in users). The same
+  transition rules as `PATCH /api/staff/orders/<id>/status/` apply; a forbidden
+  transition returns `409` with `error` and `allowed_next_statuses`. An invalid
+  status returns `400` with a `status` field error. Unknown order returns
+  `404`.
 
 Order:
 
@@ -438,7 +449,162 @@ Order:
 
 ---
 
-## 8. Rate limits
+## 8. Staff panel
+
+Base: `/api/staff/`
+
+| Who | Access |
+| --- | ------ |
+| Anonymous | `401` on every route |
+| Signed-in customer (`is_staff: false`) | `403` on every route |
+| Staff (`is_staff: true`) | All routes except the owner-only member routes below |
+| Owner (`is_staff: true, is_owner: true`) | All routes, including member routes |
+
+- Staff accounts sign in through the normal `POST /api/auth/login/` endpoint.
+  They are created by owner invite, have a generated username, and cannot use
+  Google sign-in.
+- Owner-only routes are `GET/POST /api/staff/members/`,
+  `PATCH /api/staff/members/<uuid>/` and
+  `POST /api/staff/members/<uuid>/resend-invite/`; staff get `403` on them.
+- Paginated lists accept `page` and `page_size` (default `20`, max `100`) and
+  return `{ count, next, previous, results }`. Paginated lists are products,
+  orders and members; categories are a plain list.
+- Non-safe methods (`POST`, `PATCH`, `DELETE`) under `/api/staff/` are rate
+  limited per user (`staff_write`, 120/hour). Reads are not throttled.
+
+| Method | Path | Who | Notes |
+| ------ | ---- | --- | ----- |
+| GET | `products/` | staff | includes unavailable; `search`, `category=<slug>`, `is_available=true\|false`, pagination |
+| POST | `products/` | staff | multipart product create |
+| GET | `products/<uuid>/` | staff | includes description, timestamps and availability |
+| PATCH | `products/<uuid>/` | staff | multipart or JSON; image optional |
+| GET | `categories/` | staff | plain list, sorted by name |
+| POST | `categories/` | staff | `{name, icon?}`; unique name, generated unique slug |
+| PATCH | `categories/<id>/` | staff | partial update; renaming regenerates the slug |
+| DELETE | `categories/<id>/` | staff | `204`; `409` if products still use it |
+| GET | `orders/` | staff | all customers; `status`, `search`, `date_from`, `date_to`, pagination |
+| GET | `orders/<id>/` | staff | full order + items + customer info + `allowed_next_statuses` |
+| PATCH | `orders/<id>/status/` | staff | `{status}`; only allowed transitions |
+| GET | `members/` | owner | paginated list of all staff accounts |
+| POST | `members/` | owner | invite staff: `{email, first_name?, last_name?}` → member + `invite_link` once |
+| PATCH | `members/<uuid>/` | owner | `{is_active: bool}` activate/deactivate |
+| POST | `members/<uuid>/resend-invite/` | owner | new invite link; no body |
+| GET | `dashboard/` | staff | order counts by status, today's orders, revenue |
+
+### Products and categories
+
+- Product create fields: `name` (max 100), `description`, `price` (> 0, up to
+  2 decimals), optional `old_price` (must be greater than `price`; send `""` or
+  `null` to clear it), `category` (category **id**), `image` (JPEG, PNG or WEBP;
+  max 5 MB; verified as a real image by Pillow), optional `is_available`
+  (default `true`).
+- Product `PATCH` is partial. A missing image keeps the existing one; a new
+  image replaces it. There is **no delete product route** — archive a product
+  with `is_available: false`.
+- Product list `search` matches name/description. `category` is a category
+  **slug**. `is_available` accepts `true`/`false` (also `1`/`0`); anything else
+  returns `400` with an `is_available` field error.
+- Category `name` is trimmed and unique case-insensitively. `icon` is optional
+  and nullable.
+- Category errors: validation `400`; unknown id `404`; delete with products
+  `409` with `{"error": "..."}`.
+
+### Orders
+
+- `orders/` filters: `status` (one status value), `search` (customer name,
+  phone, or numeric order id), `date_from` / `date_to` (`YYYY-MM-DD`,
+  inclusive, on the order's creation date). Bad filters return `400`.
+- List items include `id`, `status`, `full_name`, `phone_number`, `city`,
+  `payment_method`, `total_price`, `items_count`, `created_at`, `updated_at`.
+- Detail adds `delivery_address`, `notes`, `items` (same shape as the customer
+  order), `customer_id`, `customer_email` and `allowed_next_statuses`.
+- `PATCH orders/<id>/status/` body: `{ "status": "confirmed" }`. Allowed moves:
+
+  | Current status | Allowed next statuses |
+  | -------------- | --------------------- |
+  | `waiting_for_approval` | `confirmed`, `canceled` |
+  | `confirmed` | `preparing`, `canceled` |
+  | `preparing` | `out_for_delivery`, `canceled` |
+  | `out_for_delivery` | `delivered`, `canceled` |
+  | `delivered` | none |
+  | `canceled` | none |
+
+- A forbidden transition returns `409`:
+  `{"error": "...", "allowed_next_statuses": [...]}`. An invalid status value
+  returns `400`; an unknown order returns `404`.
+
+### Staff members (owner only)
+
+Member object:
+
+```json
+{
+  "id": "3f1c2a9e-7b4d-4c1a-9f2e-8d5b6c7a8e9f",
+  "username": "newstaff",
+  "email": "new.staff@example.com",
+  "first_name": "New",
+  "last_name": "Staff",
+  "is_active": true,
+  "is_staff": true,
+  "is_owner": false,
+  "email_verified": true,
+  "date_joined": "2026-12-18T20:25:00Z"
+}
+```
+
+- `GET members/` lists staff accounts (including owners), newest first.
+- `POST members/` body `{ "email": "...", "first_name": "...", "last_name": "..." }`
+  returns `201` with the member object plus `invite_link`. The account is
+  created with `is_staff: true`, `email_verified: true` and **no usable
+  password**. `first_name` and `last_name` are optional. A duplicate email (or
+  any existing user email) returns `400` with an `email` field error. The invite
+  email contains the same one-hour link; the link is also returned once in the
+  response as a delivery fallback.
+- The invite link points to
+  `<FRONTEND_URL>/reset-password?uid=<uid>&token=<token>`. Submit `uid`,
+  `token` and `password` to `POST /api/auth/password-reset/confirm/` exactly
+  like a normal password reset.
+- `PATCH members/<uuid>/` body `{ "is_active": false }` deactivates the
+  account. All refresh tokens are revoked, the still-valid access token and
+  refreshes are rejected, and login is blocked. `{ "is_active": true }`
+  reactivates it. Owners cannot deactivate themselves or the last active owner
+  (`400` with `error`). Unknown users or non-staff accounts return `404`.
+- `POST members/<uuid>/resend-invite/` sends a fresh one-hour link and returns
+  `200` with `{"message": "Invite resent.", "invite_link": "..."}`. Resending
+  to a deactivated member returns `400`; unknown/non-staff accounts return
+  `404`.
+
+### Dashboard
+
+`GET /api/staff/dashboard/` returns:
+
+```json
+{
+  "orders_by_status": {
+    "waiting_for_approval": 3,
+    "confirmed": 2,
+    "preparing": 1,
+    "out_for_delivery": 0,
+    "delivered": 10,
+    "canceled": 1
+  },
+  "today_orders": 4,
+  "revenue": "1240.50"
+}
+```
+
+- `orders_by_status` always contains all six status keys.
+- `today_orders` counts orders created on the server's local date.
+- `revenue` is the sum of `total_price` excluding `canceled` orders, as a
+  decimal string.
+
+Staff-panel writes are recorded in an append-only audit log (`actor`, `action`,
+`target_type`, `target_id`, `changes`, `created_at`), readable in Django admin
+at `/admin/`.
+
+---
+
+## 9. Rate limits
 
 Per IP unless the endpoint requires login.
 
@@ -453,12 +619,13 @@ Per IP unless the endpoint requires login.
 | `password_reset` | 3/hour    | both password-reset endpoints       |
 | `verification`   | 10/hour   | both email-verification endpoints   |
 | `sensitive`      | 10/hour   | `POST /api/auth/set-password/`      |
+| `staff_write`    | 120/hour  | writes under `/api/staff/` (per user; reads exempt) |
 
 When the limit is hit the API returns `429`.
 
 ---
 
-## 9. Security checks you may run into
+## 10. Security checks you may run into
 
 - **Unsafe requests from unknown origins get `403`.** Send the app from an
   origin listed in `CORS_ALLOWED_ORIGINS` (dev defaults: `localhost:5173`,
@@ -468,7 +635,7 @@ When the limit is hit the API returns `429`.
 
 ---
 
-## 10. Environment variables that affect the API
+## 11. Environment variables that affect the API
 
 | Variable                       | Default                          | Purpose                                |
 | ------------------------------ | -------------------------------- | -------------------------------------- |
@@ -486,7 +653,7 @@ When the limit is hit the API returns `429`.
 
 ---
 
-## 11. Quick reference
+## 12. Quick reference
 
 ```
 POST   /api/auth/register/              {username, email, password}
@@ -517,5 +684,22 @@ GET    /api/orders/
 POST   /api/orders/create/               {full_name, phone_number, city, delivery_address, payment_method, notes?}
 GET    /api/orders/<id>/
 POST   /api/orders/<id>/cancel/
-PATCH  /api/orders/<id>/status/          {status}  (staff only)
+PATCH  /api/orders/<id>/status/          {status}  (staff only; same transition rules)
+
+GET    /api/staff/products/              ?search=&category=<slug>&is_available=
+POST   /api/staff/products/              multipart
+GET    /api/staff/products/<uuid>/
+PATCH  /api/staff/products/<uuid>/       multipart or JSON
+GET    /api/staff/categories/
+POST   /api/staff/categories/            {name, icon?}
+PATCH  /api/staff/categories/<id>/
+DELETE /api/staff/categories/<id>/
+GET    /api/staff/orders/                ?status=&search=&date_from=&date_to=
+GET    /api/staff/orders/<id>/
+PATCH  /api/staff/orders/<id>/status/    {status}
+GET    /api/staff/members/               (owner)
+POST   /api/staff/members/               {email, first_name?, last_name?}  (owner)
+PATCH  /api/staff/members/<uuid>/        {is_active}  (owner)
+POST   /api/staff/members/<uuid>/resend-invite/  (owner)
+GET    /api/staff/dashboard/
 ```
