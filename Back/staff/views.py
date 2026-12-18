@@ -1,3 +1,4 @@
+from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import IntegrityError
 from django.db.models import ProtectedError
@@ -8,6 +9,15 @@ from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from accounts.services import (
+    CannotDeactivateSelf,
+    LastActiveOwner,
+    StaffEmailAlreadyExists,
+    StaffMemberInactive,
+    staff_invite,
+    staff_resend_invite,
+    staff_set_active,
+)
 from orders.models import Order
 from orders.selectors import staff_order_detail, staff_order_list
 from orders.serializers import (
@@ -29,13 +39,20 @@ from products.services import (
 )
 
 from .pagination import StaffPagination
-from .permissions import IsStaffUser
+from .permissions import IsOwner, IsStaffUser
 from .serializers import (
     StaffCategoryInputSerializer,
+    StaffInviteInputSerializer,
+    StaffInviteLinkOutputSerializer,
+    StaffInviteOutputSerializer,
+    StaffMemberOutputSerializer,
+    StaffMemberUpdateInputSerializer,
     StaffProductInputSerializer,
     StaffProductOutputSerializer,
 )
 from .throttles import StaffWriteRateThrottle
+
+User = get_user_model()
 
 
 def _django_validation_response(exc: DjangoValidationError) -> Response:
@@ -56,6 +73,10 @@ def _parse_is_available(value):
     if lowered in ('false', '0'):
         return False
     raise ValueError("Use 'true' or 'false'.")
+
+
+def _get_staff_member(member_id):
+    return User.objects.filter(pk=member_id, is_staff=True).first()
 
 
 class StaffProductListCreateView(APIView):
@@ -425,3 +446,135 @@ class StaffOrderStatusUpdateView(APIView):
                 status=status.HTTP_400_BAD_REQUEST,
             )
         return Response(StaffOrderDetailSerializer(order).data)
+
+
+class StaffMemberListCreateView(APIView):
+    permission_classes = [IsOwner]
+    throttle_classes = [StaffWriteRateThrottle]
+
+    @extend_schema(
+        summary="List staff members (owner)",
+        tags=["Staff - Members"],
+        responses={200: StaffMemberOutputSerializer(many=True)},
+    )
+    def get(self, request):
+        members = (
+            User.objects.filter(is_staff=True)
+            .order_by('-date_joined', 'email')
+        )
+        paginator = StaffPagination()
+        page = paginator.paginate_queryset(members, request, view=self)
+        serializer = StaffMemberOutputSerializer(page, many=True)
+        return paginator.get_paginated_response(serializer.data)
+
+    @extend_schema(
+        summary="Invite a staff member (owner)",
+        description=(
+            "Creates a staff account with no usable password and emails a "
+            "one-hour link to set it. The invite link is also returned once "
+            "in the response as a delivery fallback."
+        ),
+        tags=["Staff - Members"],
+        request=StaffInviteInputSerializer,
+        responses={201: StaffInviteOutputSerializer},
+    )
+    def post(self, request):
+        serializer = StaffInviteInputSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        try:
+            member, invite_link = staff_invite(
+                actor=request.user,
+                **serializer.validated_data,
+            )
+        except StaffEmailAlreadyExists as exc:
+            return Response(
+                {'email': [str(exc)]},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        except IntegrityError:
+            return Response(
+                {'email': ['A user with this email already exists.']},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        data = dict(StaffMemberOutputSerializer(member).data)
+        data['invite_link'] = invite_link
+        return Response(data, status=status.HTTP_201_CREATED)
+
+
+class StaffMemberDetailView(APIView):
+    permission_classes = [IsOwner]
+    throttle_classes = [StaffWriteRateThrottle]
+
+    @extend_schema(
+        summary="Activate or deactivate a staff member (owner)",
+        description=(
+            "PATCH {is_active: bool}. Deactivating revokes all refresh tokens "
+            "and blocks sign-in. Owners cannot deactivate themselves or the "
+            "last active owner."
+        ),
+        tags=["Staff - Members"],
+        request=StaffMemberUpdateInputSerializer,
+        responses={200: StaffMemberOutputSerializer},
+    )
+    def patch(self, request, member_id):
+        member = _get_staff_member(member_id)
+        if member is None:
+            return Response(
+                {'error': 'Staff member not found'},
+                status=status.HTTP_404_NOT_FOUND,
+            )
+        serializer = StaffMemberUpdateInputSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        try:
+            member = staff_set_active(
+                member=member,
+                is_active=serializer.validated_data['is_active'],
+                actor=request.user,
+            )
+        except CannotDeactivateSelf as exc:
+            return Response(
+                {'error': str(exc)},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        except LastActiveOwner as exc:
+            return Response(
+                {'error': str(exc)},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        return Response(StaffMemberOutputSerializer(member).data)
+
+
+class StaffMemberResendInviteView(APIView):
+    permission_classes = [IsOwner]
+    throttle_classes = [StaffWriteRateThrottle]
+
+    @extend_schema(
+        summary="Resend a staff invite (owner)",
+        description="Sends a fresh one-hour set-password link.",
+        tags=["Staff - Members"],
+        responses={200: StaffInviteLinkOutputSerializer},
+    )
+    def post(self, request, member_id):
+        member = _get_staff_member(member_id)
+        if member is None:
+            return Response(
+                {'error': 'Staff member not found'},
+                status=status.HTTP_404_NOT_FOUND,
+            )
+        try:
+            invite_link = staff_resend_invite(
+                member=member,
+                actor=request.user,
+            )
+        except StaffMemberInactive as exc:
+            return Response(
+                {'error': str(exc)},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        return Response(
+            {
+                'message': 'Invite resent.',
+                'invite_link': invite_link,
+            },
+            status=status.HTTP_200_OK,
+        )

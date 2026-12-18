@@ -1,11 +1,14 @@
 from decimal import Decimal
 
+from django.contrib.auth import get_user_model
 from PIL import Image, UnidentifiedImageError
 from rest_framework import serializers
 from rest_framework.fields import empty
 
 from products.models import Category
 from products.serializers import ProductDetailSerializer
+
+User = get_user_model()
 
 MAX_IMAGE_SIZE = 5 * 1024 * 1024
 ALLOWED_IMAGE_FORMATS = {'JPEG', 'PNG', 'WEBP'}
@@ -132,3 +135,64 @@ class StaffCategoryInputSerializer(serializers.Serializer):
                 'A category with this name already exists.'
             )
         return value
+
+
+# =============================================================================
+# Staff members
+# =============================================================================
+
+class StaffInviteInputSerializer(serializers.Serializer):
+    email = serializers.EmailField()
+    first_name = serializers.CharField(
+        max_length=150, required=False, allow_blank=True, default=''
+    )
+    last_name = serializers.CharField(
+        max_length=150, required=False, allow_blank=True, default=''
+    )
+
+    def validate_email(self, value):
+        value = value.strip().lower()
+        if User.objects.filter(email__iexact=value).exists():
+            raise serializers.ValidationError(
+                'A user with this email already exists.'
+            )
+        return value
+
+    def validate_first_name(self, value):
+        return (value or '').strip()
+
+    def validate_last_name(self, value):
+        return (value or '').strip()
+
+
+class StaffMemberUpdateInputSerializer(serializers.Serializer):
+    is_active = serializers.BooleanField()
+
+
+class StaffMemberOutputSerializer(serializers.ModelSerializer):
+    is_owner = serializers.BooleanField(source='is_superuser', read_only=True)
+
+    class Meta:
+        model = User
+        fields = [
+            'id',
+            'username',
+            'email',
+            'first_name',
+            'last_name',
+            'is_active',
+            'is_staff',
+            'is_owner',
+            'email_verified',
+            'date_joined',
+        ]
+        read_only_fields = fields
+
+
+class StaffInviteOutputSerializer(StaffMemberOutputSerializer):
+    invite_link = serializers.URLField()
+
+
+class StaffInviteLinkOutputSerializer(serializers.Serializer):
+    message = serializers.CharField()
+    invite_link = serializers.URLField()

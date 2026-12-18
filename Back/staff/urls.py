@@ -40,4 +40,19 @@ urlpatterns = [
         views.StaffOrderStatusUpdateView.as_view(),
         name='order-status',
     ),
+    path(
+        'members/',
+        views.StaffMemberListCreateView.as_view(),
+        name='member-list',
+    ),
+    path(
+        'members/<uuid:member_id>/',
+        views.StaffMemberDetailView.as_view(),
+        name='member-detail',
+    ),
+    path(
+        'members/<uuid:member_id>/resend-invite/',
+        views.StaffMemberResendInviteView.as_view(),
+        name='member-resend-invite',
+    ),
 ]

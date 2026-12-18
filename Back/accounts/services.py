@@ -1,3 +1,4 @@
+import logging
 import threading
 import time
 import uuid
@@ -5,7 +6,7 @@ import uuid
 import requests
 from django.conf import settings
 from django.contrib.auth import get_user_model
-from django.core.exceptions import ImproperlyConfigured
+from django.core.exceptions import ImproperlyConfigured, PermissionDenied
 from django.db import IntegrityError, transaction
 from django.utils.text import slugify
 from google.auth import jwt as google_jwt
@@ -16,8 +17,10 @@ from rest_framework_simplejwt.token_blacklist.models import (
 )
 
 from cart.models import Cart
+from .emails import send_staff_invite_email, staff_invite_link
 
 User = get_user_model()
+logger = logging.getLogger(__name__)
 
 GOOGLE_CERTS_URL = "https://www.googleapis.com/oauth2/v3/certs"
 GOOGLE_ISSUERS = {"accounts.google.com", "https://accounts.google.com"}
@@ -101,6 +104,134 @@ class GoogleEmailAlreadyRegistered(Exception):
 
 class StaffGoogleLoginNotAllowed(Exception):
     pass
+
+
+class StaffEmailAlreadyExists(Exception):
+    pass
+
+
+class StaffMemberInactive(Exception):
+    pass
+
+
+class CannotDeactivateSelf(Exception):
+    pass
+
+
+class LastActiveOwner(Exception):
+    pass
+
+
+def _require_owner(actor) -> None:
+    if actor is None:
+        return
+    if (
+        not getattr(actor, 'is_authenticated', False)
+        or not actor.is_active
+        or not actor.is_staff
+        or not actor.is_superuser
+    ):
+        raise PermissionDenied("Owner access required.")
+
+
+def _unique_staff_username(email: str) -> str:
+    base = slugify(email.split('@', 1)[0])[:140].strip('-') or 'staff'
+    candidate = base
+    counter = 2
+    while User.objects.filter(username__iexact=candidate).exists():
+        suffix = f'-{counter}'
+        prefix = base[:150 - len(suffix)].rstrip('-')
+        candidate = f'{prefix}{suffix}'
+        counter += 1
+    return candidate
+
+
+@transaction.atomic
+def staff_invite(
+    *,
+    email: str,
+    first_name: str = '',
+    last_name: str = '',
+    actor=None,
+) -> tuple[User, str]:
+    """Create a staff account with no usable password and invite it."""
+    _require_owner(actor)
+    normalized_email = (email or '').strip().lower()
+    if User.objects.filter(email__iexact=normalized_email).exists():
+        raise StaffEmailAlreadyExists(
+            "A user with this email already exists."
+        )
+
+    user = User(
+        username=_unique_staff_username(normalized_email),
+        email=normalized_email,
+        first_name=(first_name or '').strip(),
+        last_name=(last_name or '').strip(),
+        is_staff=True,
+        is_active=True,
+        email_verified=True,
+    )
+    user.set_unusable_password()
+    user.full_clean()
+    user.save()
+
+    invite_link = staff_invite_link(user)
+    try:
+        send_staff_invite_email(user, invite_link=invite_link)
+    except Exception:
+        # The owner still gets the link in the response as a fallback.
+        logger.exception("Could not send staff invite email user=%s", user.pk)
+    return user, invite_link
+
+
+def staff_resend_invite(*, member: User, actor=None) -> str:
+    _require_owner(actor)
+    if not member.is_staff:
+        raise ValueError("Not a staff member.")
+    if not member.is_active:
+        raise StaffMemberInactive(
+            "Cannot resend an invite to a deactivated member."
+        )
+    invite_link = staff_invite_link(member)
+    try:
+        send_staff_invite_email(member, invite_link=invite_link)
+    except Exception:
+        logger.exception("Could not resend staff invite email user=%s", member.pk)
+    return invite_link
+
+
+@transaction.atomic
+def staff_set_active(*, member: User, is_active: bool, actor=None) -> User:
+    """Activate or deactivate a staff account (owner only)."""
+    _require_owner(actor)
+    if not member.is_staff:
+        raise ValueError("Not a staff member.")
+
+    member = User.objects.select_for_update().get(pk=member.pk)
+    if not is_active:
+        if actor is not None and actor.pk == member.pk:
+            raise CannotDeactivateSelf(
+                "You cannot deactivate your own account."
+            )
+        if member.is_active and member.is_superuser:
+            other_active_owners = User.objects.filter(
+                is_superuser=True, is_active=True
+            ).exclude(pk=member.pk)
+            if not other_active_owners.exists():
+                raise LastActiveOwner(
+                    "Cannot deactivate the last active owner."
+                )
+
+    if member.is_active == is_active:
+        if not is_active:
+            revoke_all_refresh_tokens(member)
+        return member
+
+    member.is_active = is_active
+    member.save(update_fields=['is_active'])
+    if not is_active:
+        revoke_all_refresh_tokens(member)
+    return member
 
 
 def user_get_or_create_from_google(
