@@ -128,6 +128,20 @@ class OrderTests(APITestCase):
         self.assertIn("error", res.data)
         self.assertEqual(Order.objects.count(), 0)
 
+    def test_create_order_rejects_unavailable_product(self):
+        self.auth()
+        self.add_to_cart(quantity=2)
+        self.add_to_cart(product=self.second_product, quantity=1)
+        self.second_product.is_available = False
+        self.second_product.save(update_fields=["is_available"])
+
+        res = self.create_order()
+        self.assertEqual(res.status_code, 400)
+        self.assertIn("Vanilla Cloud", res.data["error"])
+        self.assertEqual(Order.objects.count(), 0)
+        self.assertEqual(OrderItem.objects.count(), 0)
+        self.assertEqual(CartItem.objects.count(), 2)
+
     def test_create_order_validates_required_fields(self):
         self.auth()
         self.add_to_cart()

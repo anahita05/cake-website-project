@@ -176,6 +176,31 @@ class CartTests(APITestCase):
         )
         self.assertEqual(res.status_code, 404)
 
+    def test_update_item_rejects_unavailable_product(self):
+        self.auth()
+        self.add_item(quantity=1)
+        self.product.is_available = False
+        self.product.save(update_fields=["is_available"])
+
+        res = self.client.patch(
+            cart_item_url(self.product.id), {"quantity": 5}, format="json"
+        )
+        self.assertEqual(res.status_code, 400)
+        self.assertIn("error", res.data)
+        self.assertEqual(
+            self.client.get(CART).data["items"][0]["quantity"], 1
+        )
+
+    def test_remove_unavailable_product_still_works(self):
+        self.auth()
+        self.add_item(quantity=1)
+        self.product.is_available = False
+        self.product.save(update_fields=["is_available"])
+
+        res = self.client.delete(cart_item_url(self.product.id))
+        self.assertEqual(res.status_code, 204)
+        self.assertEqual(self.client.get(CART).data["items"], [])
+
     def test_remove_item(self):
         self.auth()
         self.add_item()

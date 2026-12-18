@@ -24,6 +24,16 @@ def order_create_from_cart(*,
 
     if not cart_items:
         raise ValueError("Cart is empty. Cannot create an order.")
+
+    unavailable = sorted(
+        item.product.name if item.product else "Unknown product"
+        for item in cart_items
+        if not item.product or not item.product.is_available
+    )
+    if unavailable:
+        raise ValueError(
+            "Some products are no longer available: " + ", ".join(unavailable)
+        )
     
     order = Order.objects.create(
         user=user,
