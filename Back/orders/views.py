@@ -4,7 +4,12 @@ from rest_framework import status
 from rest_framework.permissions import IsAuthenticated, IsAdminUser
 from drf_spectacular.utils import extend_schema
 from .models import Order
-from .services import order_create_from_cart, order_cancel_by_customer, order_update_status
+from .services import (
+    InvalidOrderTransition,
+    order_create_from_cart,
+    order_cancel_by_customer,
+    order_update_status,
+)
 from .selectors import order_list, order_detail
 from .serializers import (
     OrderOutputSerializer,
@@ -87,6 +92,7 @@ class OrderCancelView(APIView):
             "approval or confirmed."
         ),
         tags=["Orders"],
+        request=None,
         responses={200: OrderOutputSerializer},
     )
     def post(self, request, order_id):
@@ -109,11 +115,14 @@ class OrderStatusUpdateView(APIView):
     permission_classes = [IsAdminUser]
 
     @extend_schema(
-        summary="Update order status (staff only)",
-        description="Staff can set any valid order status.",
+        summary="Update order status (staff only, deprecated alias)",
+        description=(
+            "Deprecated alias for /api/staff/orders/<id>/status/. Only "
+            "allowed status transitions are accepted."
+        ),
         tags=["Orders"],
         request=OrderStatusInputSerializer,
-        responses={200: OrderOutputSerializer},
+        responses={200: OrderOutputSerializer, 409: None},
     )
     def patch(self, request, order_id):
         serializer = OrderStatusInputSerializer(data=request.data)
@@ -123,11 +132,20 @@ class OrderStatusUpdateView(APIView):
             order = order_update_status(
                 order_id=order_id,
                 new_status=serializer.validated_data['status'],
+                actor=request.user,
             )
         except Order.DoesNotExist:
             return Response(
                 {'error': 'Order not found'},
                 status=status.HTTP_404_NOT_FOUND
+            )
+        except InvalidOrderTransition as e:
+            return Response(
+                {
+                    'error': str(e),
+                    'allowed_next_statuses': e.allowed_next_statuses,
+                },
+                status=status.HTTP_409_CONFLICT,
             )
         except ValueError as e:
             return Response(

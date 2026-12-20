@@ -1,5 +1,6 @@
 from django.db import models
 import uuid
+from django.core.exceptions import ValidationError
 
 # Create your models here.
 
@@ -26,7 +27,26 @@ class Product(models.Model):
     reviews_count = models.PositiveIntegerField(default=0)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
-    
+
+    def clean(self):
+        super().clean()
+        if self.price is not None and self.price <= 0:
+            raise ValidationError(
+                {'price': 'Price must be greater than zero.'}
+            )
+        if (
+            self.old_price is not None
+            and self.price is not None
+            and self.old_price <= self.price
+        ):
+            raise ValidationError(
+                {
+                    'old_price': (
+                        'Old price must be greater than the current price.'
+                    )
+                }
+            )
+
 
     def __str__(self):
         return f"{self.name} - {self.category} - ${self.price}"

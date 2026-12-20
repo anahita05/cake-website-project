@@ -44,3 +44,24 @@ def send_password_reset_email(user) -> None:
         settings.DEFAULT_FROM_EMAIL,
         [user.email],
     )
+
+
+def staff_invite_link(user) -> str:
+    """One-hour link that lets an invited staff member set a password."""
+    return _link(user, "/reset-password")
+
+
+def send_staff_invite_email(user, *, invite_link: str | None = None) -> None:
+    """Email the staff-panel invite link. Never includes a password."""
+    url = invite_link or staff_invite_link(user)
+    send_mail(
+        "You're invited to the Cake Shop staff panel",
+        (
+            "You have been invited to join the Cake Shop staff panel.\n\n"
+            f"Set your password to activate your account:\n{url}\n\n"
+            "The link expires in one hour. If you were not expecting this, "
+            "you can ignore this email."
+        ),
+        settings.DEFAULT_FROM_EMAIL,
+        [user.email],
+    )

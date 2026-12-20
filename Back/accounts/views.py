@@ -18,10 +18,6 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 from rest_framework_simplejwt.exceptions import AuthenticationFailed, TokenError
 from rest_framework_simplejwt.serializers import TokenRefreshSerializer
-from rest_framework_simplejwt.token_blacklist.models import (
-    BlacklistedToken,
-    OutstandingToken,
-)
 from rest_framework_simplejwt.tokens import AccessToken, RefreshToken
 
 from cart.services import cart_get_or_create
@@ -42,6 +38,8 @@ from .serializers import (
 from .services import (
     GoogleEmailAlreadyRegistered,
     InvalidGoogleCredentialError,
+    StaffGoogleLoginNotAllowed,
+    revoke_all_refresh_tokens,
     user_create,
     user_get_or_create_from_google,
     verify_google_credential,
@@ -144,8 +142,7 @@ def _remember_claim(refresh_token: str) -> bool:
 
 def _revoke_all_refresh_tokens(user) -> None:
     """Blacklist every refresh token issued to this user."""
-    for token in OutstandingToken.objects.filter(user=user):
-        BlacklistedToken.objects.get_or_create(token=token)
+    revoke_all_refresh_tokens(user)
 
 
 def _client_ip(request: Request) -> str:
@@ -240,7 +237,8 @@ class LoginView(APIView):
                 status=status.HTTP_403_FORBIDDEN,
             )
 
-        cart_get_or_create(user=user)
+        if not user.is_staff:
+            cart_get_or_create(user=user)
         update_last_login(None, user)
         logger.info("Login succeeded user=%s ip=%s", user.pk, _client_ip(request))
 
@@ -308,6 +306,11 @@ class GoogleLoginView(APIView):
                     )
                 },
                 status=status.HTTP_409_CONFLICT,
+            )
+        except StaffGoogleLoginNotAllowed:
+            return Response(
+                {"error": "Staff accounts must sign in with email and password."},
+                status=status.HTTP_403_FORBIDDEN,
             )
         except IntegrityError:
             return Response(
