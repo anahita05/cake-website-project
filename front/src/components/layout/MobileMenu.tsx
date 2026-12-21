@@ -1,7 +1,9 @@
 import { useEffect } from "react";
 import { IoClose } from "react-icons/io5";
-import { FiUser } from "react-icons/fi";
+import { FiUser, FiLogOut } from "react-icons/fi";
 import { Link, useNavigate } from "react-router-dom";
+import { useAuthStore } from "../../store/authStore";
+import { logout } from "../../service/auth.service";
 
 const navLinks = [
   { label: "Cakes", path: "/cakes" },
@@ -34,6 +36,20 @@ export default function MobileMenu({ isOpen, onClose }: MobileMenuProps) {
   }, [onClose]);
 
   const navigate = useNavigate();
+  const user = useAuthStore((s) => s.user);
+  const clearUser = useAuthStore((s) => s.clearUser);
+
+  const handleLogout = async () => {
+    try {
+      await logout();
+    } catch {
+      // ignore
+    } finally {
+      clearUser();
+      onClose();
+      navigate("/");
+    }
+  };
 
   return (
     <>
@@ -78,18 +94,49 @@ export default function MobileMenu({ isOpen, onClose }: MobileMenuProps) {
               {item.label}
             </Link>
           ))}
+          {user && (
+            <>
+              <Link
+                to="/orders"
+                onClick={onClose}
+                className="footer-link px-4 py-3.5 text-base font-medium text-gray-700 hover:text-red-700 rounded-xl hover:bg-[#F5E6E6] transition-colors relative"
+              >
+                Orders
+              </Link>
+              <Link
+                to="/profile"
+                onClick={onClose}
+                className="footer-link px-4 py-3.5 text-base font-medium text-gray-700 hover:text-red-700 rounded-xl hover:bg-[#F5E6E6] transition-colors relative"
+              >
+                Profile
+              </Link>
+            </>
+          )}
         </nav>
 
         <div className="px-6 pb-8 pt-4 flex flex-col gap-3">
-          <Link to="/login">
-            <button className="flex items-center justify-center gap-2 w-full py-3 rounded-full border border-red-300 text-gray-700 font-medium text-sm hover:bg-[#F5E6E6] transition-colors">
-              <FiUser className="w-4 h-4 text-red-700" />
-              Login / Signup
+          {user ? (
+            <button
+              onClick={handleLogout}
+              className="flex items-center justify-center gap-2 w-full py-3 rounded-full border border-red-300 text-gray-700 font-medium text-sm hover:bg-[#F5E6E6] transition-colors"
+            >
+              <FiLogOut className="w-4 h-4 text-red-700" />
+              Sign out ({user.first_name || user.username})
             </button>
-          </Link>
+          ) : (
+            <Link to="/login" onClick={onClose}>
+              <button className="flex items-center justify-center gap-2 w-full py-3 rounded-full border border-red-300 text-gray-700 font-medium text-sm hover:bg-[#F5E6E6] transition-colors">
+                <FiUser className="w-4 h-4 text-red-700" />
+                Login / Signup
+              </button>
+            </Link>
+          )}
           <a
             className="flex items-center justify-center w-full py-3 rounded-full bg-[#B83232] hover:bg-red-900 text-white font-bold text-sm shadow-md transition-colors cursor-pointer"
-            onClick={() => navigate("/cart")}
+            onClick={() => {
+              onClose();
+              navigate("/cart");
+            }}
           >
             ORDER NOW
           </a>

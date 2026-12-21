@@ -3,7 +3,7 @@ import AuthCard from "../components/login-register/AuthCard";
 import InputField from "../components/login-register/InputField";
 import PasswordStrength from "../components/login-register/PasswordStrength";
 import { signupSchema, type SignupSchema } from "../hooks/useAuthValidation";
-import { useForm } from "react-hook-form";
+import { useForm, useWatch } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { Link, useNavigate } from "react-router-dom";
 import { GiBeveledStar } from "react-icons/gi";
@@ -11,6 +11,7 @@ import { FiUser } from "react-icons/fi";
 import { LuMail } from "react-icons/lu";
 import { MdErrorOutline } from "react-icons/md";
 import { register as registerApi } from "../service/auth.service";
+import { useAuthStore } from "../store/authStore";
 
 const StarIcon = () => <GiBeveledStar className="w-8 h-8 text-white" />;
 
@@ -39,11 +40,12 @@ const SignupPage: React.FC = () => {
   const navigate = useNavigate();
   const [isLoading, setIsLoading] = useState(false);
   const [serverError, setServerError] = useState<string | null>(null);
+  const setUser = useAuthStore((s) => s.setUser);
 
   const {
-    register: registerForm,
+    register,
     handleSubmit,
-    watch,
+    control,
     formState: { errors },
   } = useForm<SignupSchema>({
     resolver: zodResolver(signupSchema),
@@ -56,18 +58,19 @@ const SignupPage: React.FC = () => {
     },
   });
 
-  const passwordValue = watch("password");
+  const passwordValue = useWatch({ control, name: "password" }) ?? "";
 
   const onSubmit = async (data: SignupSchema) => {
     setIsLoading(true);
     setServerError(null);
     try {
-      await registerApi({
-        username: data.fullName,
-        email: data.email,
+      const user = await registerApi({
+        username: data.fullName.trim(),
+        email: data.email.trim().toLowerCase(),
         password: data.password,
       });
-      navigate("/login");
+      setUser(user);
+      navigate("/");
     } catch (err) {
       const message =
         err instanceof Error ? err.message : "Something went wrong. Please try again.";

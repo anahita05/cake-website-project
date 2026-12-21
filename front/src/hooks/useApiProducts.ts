@@ -53,11 +53,7 @@ export function useApiProductDetail(productId: string | undefined): DetailResult
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    if (!productId) {
-      setIsLoading(false);
-      setProduct(null);
-      return;
-    }
+    if (!productId) return;
     const controller = new AbortController();
     const load = async () => {
       setIsLoading(true);
@@ -77,5 +73,6 @@ export function useApiProductDetail(productId: string | undefined): DetailResult
     return () => controller.abort();
   }, [productId]);
 
+  if (!productId) return { product: null, isLoading: false, error: null };
   return { product, isLoading, error };
 }

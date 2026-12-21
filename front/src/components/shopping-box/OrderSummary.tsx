@@ -10,7 +10,9 @@ const OrderSummary = () => {
   const items = useCartStore((state) => state.items);
   const getTotalPrice = useCartStore((state) => state.getTotalPrice);
 
-  const delivery = 5;
+  // The order API charges only the product subtotal.
+  const delivery = 0;
+  const busy = useCartStore((state) => state.busy);
   const subtotal = getTotalPrice();
   const total = subtotal + (items.length > 0 ? delivery : 0);
 
@@ -67,7 +69,7 @@ const OrderSummary = () => {
             </div>
           </div>
 
-          <button className="mt-2 w-full bg-[#B83232] text-white font-bold py-4 rounded-full hover:bg-[#922727] transition-all flex items-center justify-center gap-2">
+          <button form="delivery" type="submit" disabled={busy} className="mt-2 w-full bg-[#B83232] text-white font-bold py-4 rounded-full hover:bg-[#922727] transition-all flex items-center justify-center gap-2">
             Place Order 
             <PiCake 
             className="w-5 h-5"/>

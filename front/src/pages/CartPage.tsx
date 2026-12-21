@@ -14,7 +14,6 @@ export interface CartItem {
 }
 const CartPage = () => {
   const items = useCartStore((state) => state.items);
-  console.log(items);
   const updateQuantity = useCartStore((state) => state.updateQuantity);
   const removeItem = useCartStore((state) => state.removeItem);
 

@@ -2,7 +2,10 @@ import { FaMoneyCheck } from "react-icons/fa";
 import { GiMoneyStack } from "react-icons/gi";
 import { TbWorldDollar } from "react-icons/tb";
 
-import { useForm } from "react-hook-form";
+import { useCartStore } from "../../store/cartStore";
+import { useAuthStore } from "../../store/authStore";
+import { useNavigate } from "react-router-dom";
+import { useForm, useWatch, type UseFormRegisterReturn } from "react-hook-form";
 
 import { z } from "zod";
 
@@ -53,7 +56,7 @@ interface FieldProps {
   label: string;
   placeholder: string;
   error?: string;
-  registration: any;
+  registration: UseFormRegisterReturn;
   type?: string;
 }
 
@@ -94,7 +97,7 @@ const DeliveryDetails = () => {
   const {
     register,
     handleSubmit,
-    watch,
+    control,
     setValue,
     formState: { errors },
   } = useForm<DeliveryFormData>({
@@ -112,20 +115,30 @@ const DeliveryDetails = () => {
     },
   });
 
-  const payment = watch("payment");
+  const payment = useWatch({ control, name: "payment" });
+  const navigate = useNavigate();
+  const busy = useCartStore((state) => state.busy);
+  const checkout = useCartStore((state) => state.checkout);
 
-  const onSubmit = (
-    data: DeliveryFormData
-  ) => {
-    console.log(data);
-
-    alert(
-      "Order submitted successfully!"
-    );
+  const onSubmit = async (data: DeliveryFormData) => {
+    if (!useAuthStore.getState().user) {
+      alert("Please sign in to place your order.");
+      navigate("/login");
+      return;
+    }
+    const placed = await checkout({
+      full_name: data.fullName,
+      phone_number: data.phone,
+      delivery_address: data.address,
+      city: data.city,
+      payment_method: data.payment,
+      notes: data.notes,
+    });
+    if (placed) navigate("/orders");
   };
 
   return (
-    <form
+    <form id="delivery"
       onSubmit={handleSubmit(
         onSubmit
       )}
@@ -263,6 +276,7 @@ const DeliveryDetails = () => {
 
       <button
         type="submit"
+        disabled={busy}
         className="mt-6 w-full bg-[#B83232] text-white font-bold py-4 rounded-full hover:bg-[#922727]"
       >
         Place Order

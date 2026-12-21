@@ -13,16 +13,10 @@ interface SearchOverlayProps {
 export default function SearchOverlay({ isOpen, onClose }: SearchOverlayProps) {
   const inputRef = useRef<HTMLInputElement>(null);
   const [query, setQuery] = useState("");
-  const [visible, setVisible] = useState(false);
-
   useEffect(() => {
-    if (isOpen) {
-      setVisible(true);
-      setTimeout(() => inputRef.current?.focus(), 200);
-    } else {
-      const t = setTimeout(() => setVisible(false), 300);
-      return () => clearTimeout(t);
-    }
+    if (!isOpen) return;
+    const timer = setTimeout(() => inputRef.current?.focus(), 200);
+    return () => clearTimeout(timer);
   }, [isOpen]);
 
   useEffect(() => {
@@ -33,16 +27,13 @@ export default function SearchOverlay({ isOpen, onClose }: SearchOverlayProps) {
     return () => document.removeEventListener("keydown", handleKey);
   }, [onClose]);
 
-  if (!visible) return null;
-
-  if (typeof window !== "undefined" && window.innerWidth >= 1024) 
-    return null;
-
+  if (typeof window !== "undefined" && window.innerWidth >= 1024) return null;
 
   return (
     <div
+      inert={!isOpen}
       className={`fixed inset-0 z-80 flex flex-col items-center pt-20 px-4 transition-all duration-300 bg-black/55 backdrop-blur-[6px] ${
-        isOpen ? "opacity-100" : "opacity-0"
+        isOpen ? "opacity-100" : "opacity-0 pointer-events-none"
       }`}
        >
       {/* Search box */}

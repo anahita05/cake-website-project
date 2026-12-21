@@ -43,3 +43,7 @@ export function createOrder(
     signal,
   });
 }
+
+export function cancelOrder(id: number) {
+  return apiFetch<Order>("/api/orders/" + id + "/cancel/", { method: "POST" });
+}

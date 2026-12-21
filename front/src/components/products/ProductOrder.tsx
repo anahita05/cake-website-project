@@ -36,24 +36,24 @@ const SignatureAnimation = () => (
 const ProductOrder = ({ product }: ProductOrderProps) => {
   const [quantity, setQuantity] = useState(1);
   const [signed, setSigned] = useState(false);
+  const busy = useCartStore(s => s.busy);
   const addItem = useCartStore((s) => s.addItem);
 
-  const handleAddToCart = () => {
-    for (let i = 0; i < quantity; i++) {
-      addItem({
-        id: product.id,
-        name: product.name,
-        price: product.price,
-        oldPrice: product.oldPrice,
-        image: product.image,
-      });
-    }
+  const handleAddToCart = async () => {
+    const added = await addItem({
+      id: product.id,
+      name: product.name,
+      price: product.price,
+      oldPrice: product.oldPrice,
+      image: product.image,
+    }, quantity);
+    if (!added) return;
     setSigned(true);
     setTimeout(() => setSigned(false), SIGNED_DURATION_MS);
   };
 
   const decrement = () => setQuantity((q) => Math.max(1, q - 1));
-  const increment = () => setQuantity((q) => q + 1);
+  const increment = () => setQuantity((q) => Math.min(100, q + 1));
 
   return (
     <section className="relative py-24 overflow-hidden">
@@ -112,7 +112,7 @@ const ProductOrder = ({ product }: ProductOrderProps) => {
 
           <button
             onClick={handleAddToCart}
-            disabled={signed}
+            disabled={signed || busy}
             aria-label={signed ? "Added to cart" : "Add to cart"}
             className="relative w-full sm:w-auto overflow-hidden bg-[#B83232] text-white font-bold py-4 px-12 rounded-full transition-all duration-300 hover:shadow-xl hover:scale-105 flex items-center justify-center gap-3 min-h-14.5 min-w-55"
           >

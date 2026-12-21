@@ -1,5 +1,5 @@
 import { FaTrash } from "react-icons/fa";
-import type { CartItem } from "../../store/cartStore";
+import { useCartStore, type CartItem } from "../../store/cartStore";
 import { TiShoppingCart } from "react-icons/ti";
 
 const OrderItems = ({
@@ -11,6 +11,7 @@ const OrderItems = ({
   updateQuantity: (id: string, quantity: number) => void;
   removeItem: (id: string) => void;
 }) => {
+  const busy = useCartStore(s => s.busy);
   const parsePrice = (price: string) =>
     parseFloat(price.replace(/[^0-9.]/g, "")) || 0;
 
@@ -63,7 +64,7 @@ const OrderItems = ({
             <div className="flex items-center justify-between md:justify-start gap-3 w-full md:w-auto">
               <div className="flex items-center bg-white rounded-full shadow-sm overflow-hidden border border-red-100">
                 <button
-                  disabled={item.quantity === 1}
+                  disabled={busy || item.quantity === 1}
                   onClick={() => updateQuantity(item.id, item.quantity - 1)}
                   className={`w-8 h-8 flex items-center justify-center font-bold transition-colors ${
                     item.quantity === 1
@@ -79,6 +80,7 @@ const OrderItems = ({
                 </span>
 
                 <button
+                  disabled={busy || item.quantity >= 100}
                   onClick={() => updateQuantity(item.id, item.quantity + 1)}
                   className="w-8 h-8 flex items-center justify-center text-gray-500 hover:bg-[#B83232] hover:text-white transition-colors font-bold"
                 >
@@ -87,11 +89,12 @@ const OrderItems = ({
               </div>
               <div className="w-12 text-right">
                 <p className="font-bold text-black">
-                  ${(parsePrice(item.price) * item.quantity).toFixed(0)}
+                  ${(parsePrice(item.price) * item.quantity).toFixed(2)}
                 </p>
               </div>
 
               <button
+                disabled={busy}
                 onClick={() => removeItem(item.id)}
                 className="w-8 h-8 rounded-full flex items-center justify-center text-gray-400 hover:bg-red-50 hover:text-[#B83232] transition-colors shrink-0"
               >

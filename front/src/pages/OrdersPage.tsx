@@ -1,3 +1,5 @@
+import { useState } from "react";
+import { cancelOrder } from "../service/order.service";
 import { Link } from "react-router-dom";
 import { useOrders } from "../hooks/useOrders";
 import type { OrderStatus } from "../types/order";
@@ -22,6 +24,20 @@ function formatDate(iso: string): string {
 
 export default function OrdersPage() {
   const { orders, isLoading, error, isUnauthorized, refetch } = useOrders();
+  const [canceling, setCanceling] = useState<number | null>(null);
+
+  async function handleCancel(id: number) {
+    if (canceling !== null || !confirm("Cancel order #" + id + "?")) return;
+    setCanceling(id);
+    try {
+      await cancelOrder(id);
+    } catch (err) {
+      alert(err instanceof Error ? err.message : "Could not cancel order.");
+    } finally {
+      setCanceling(null);
+      refetch();
+    }
+  }
 
   return (
     <div className="max-w-5xl mx-auto px-4 py-10">
@@ -108,6 +124,16 @@ export default function OrdersPage() {
                   >
                     {formatStatus(order.status)}
                   </span>
+                  {["waiting_for_approval", "confirmed"].includes(order.status) && (
+                    <button
+                      type="button"
+                      className="text-xs font-medium text-[#B83232] hover:underline"
+                      disabled={canceling !== null}
+                      onClick={() => handleCancel(order.id)}
+                    >
+                      Cancel order
+                    </button>
+                  )}
                 </div>
                 <span className="text-xs text-neutral-500">
                   {formatDate(order.created_at)}

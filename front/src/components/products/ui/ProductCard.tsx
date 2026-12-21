@@ -12,6 +12,7 @@ interface ProductCardProps {
 
 const ProductCard = ({ product, liked, onToggleLike }: ProductCardProps) => {
   const navigate = useNavigate();
+  const busy = useCartStore(s => s.busy);
   const addItem = useCartStore((s) => s.addItem);
 
   const goToDetail = () => {
@@ -20,7 +21,7 @@ const ProductCard = ({ product, liked, onToggleLike }: ProductCardProps) => {
 
   const handleAddToCart = (e: React.MouseEvent) => {
     e.stopPropagation();
-    addItem({
+    return addItem({
       id: product.id,
       name: product.name,
       price: product.price,
@@ -71,9 +72,9 @@ const ProductCard = ({ product, liked, onToggleLike }: ProductCardProps) => {
         </div>
 
         <button
-          onClick={(e) => {
-            handleAddToCart(e);
-            goToDetail();
+          disabled={busy}
+          onClick={async (e) => {
+            if (await handleAddToCart(e)) goToDetail();
           }}
           className="mt-2 w-full bg-[#B83232] text-white text-xs font-semibold py-1.5 rounded-lg hover:bg-red-900 transition-colors"
         >

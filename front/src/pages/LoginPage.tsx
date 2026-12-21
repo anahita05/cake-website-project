@@ -1,3 +1,5 @@
+import { useCallback } from "react";
+import type { User } from "../types/auth";
 import React, { useState } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
@@ -7,6 +9,8 @@ import AuthCard from "../components/login-register/AuthCard";
 import InputField from "../components/login-register/InputField";
 import { loginSchema, type LoginSchema } from "../hooks/useAuthValidation";
 import { login } from "../service/auth.service";
+import { useAuthStore } from "../store/authStore";
+import GoogleSignInButton from "../components/login-register/GoogleSignInButton";
 
 const CakeIcon = () => <LuCake className="w-7 h-7 text-white" />;
 
@@ -34,6 +38,11 @@ const LoginPage: React.FC = () => {
   const navigate = useNavigate();
   const [isLoading, setIsLoading] = useState(false);
   const [serverError, setServerError] = useState<string | null>(null);
+  const setUser = useAuthStore((s) => s.setUser);
+  const handleGoogleSuccess = useCallback((user: User) => {
+    setUser(user);
+    navigate("/");
+  }, [setUser, navigate]);
 
   const {
     register,
@@ -48,7 +57,12 @@ const LoginPage: React.FC = () => {
     setIsLoading(true);
     setServerError(null);
     try {
-      await login({ email: data.email, password: data.password });
+      const user = await login({
+        email: data.email.trim().toLowerCase(),
+        password: data.password,
+        remember: data.rememberMe,
+      });
+      setUser(user);
       navigate("/");
     } catch (err) {
       const message =
@@ -145,6 +159,11 @@ const LoginPage: React.FC = () => {
           <span className="text-[11px] text-neutral-400">or</span>
           <div className="flex-1 h-px bg-neutral-100" />
         </div>
+
+        <GoogleSignInButton
+          onSuccess={handleGoogleSuccess}
+          onError={setServerError}
+        />
 
         <p className="text-center text-xs text-neutral-400">
           Don't have an account?{" "}

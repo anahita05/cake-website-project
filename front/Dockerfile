@@ -14,8 +14,8 @@ COPY . .
 ARG VITE_API_BASE_URL=/
 ENV VITE_API_BASE_URL=$VITE_API_BASE_URL
 
-# Vite-only build: the source currently has type errors that block `tsc -b`.
-RUN pnpm exec vite build
+ARG VITE_GOOGLE_CLIENT_ID
+RUN pnpm build
 
 
 FROM nginx:1.27-alpine

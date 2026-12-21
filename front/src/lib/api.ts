@@ -1,6 +1,6 @@
 const RAW_BASE_URL =
   (import.meta as unknown as { env?: Record<string, string | undefined> }).env
-    ?.VITE_API_BASE_URL ?? "http://127.0.0.1:8000";
+    ?.VITE_API_BASE_URL ?? "";
 
 export const API_BASE_URL = RAW_BASE_URL.replace(/\/+$/, "");
 
@@ -26,23 +26,54 @@ async function parseBody(res: Response): Promise<unknown> {
   }
 }
 
+let refreshPromise: Promise<boolean> | null = null;
+
+async function refreshAccessToken(): Promise<boolean> {
+  if (!refreshPromise) {
+    refreshPromise = (async () => {
+      try {
+        const url = `${API_BASE_URL}/api/auth/refresh/`;
+        const res = await fetch(url, {
+          method: "POST",
+          credentials: "include",
+        });
+        return res.ok;
+      } catch {
+        return false;
+      } finally {
+        refreshPromise = null;
+      }
+    })();
+  }
+  return refreshPromise;
+}
+
+function shouldSkipRefresh(path: string): boolean {
+  return (
+    path.includes("/api/auth/login/") ||
+    path.includes("/api/auth/register/") ||
+    path.includes("/api/auth/refresh/") ||
+    path.includes("/api/auth/logout/") ||
+    path.includes("/api/auth/google/") ||
+    path.includes("/api/auth/password-reset/")
+  );
+}
+
 export async function apiFetch<T>(
   path: string,
   init: RequestInit = {},
+  _retry = true,
 ): Promise<T> {
   const url = path.startsWith("http") ? path : `${API_BASE_URL}${path}`;
 
   const hasBody =
     init.body !== undefined &&
     init.body !== null &&
-    init.method !== undefined &&
-    init.method.toUpperCase() !== "GET" &&
-    init.method.toUpperCase() !== "HEAD";
+    !(init.method === undefined || init.method.toUpperCase() === "GET" || init.method.toUpperCase() === "HEAD");
 
   const res = await fetch(url, {
     ...init,
     credentials: "include",
-
     headers: {
       ...(hasBody ? { "Content-Type": "application/json" } : {}),
       ...(init.headers ?? {}),
@@ -50,6 +81,13 @@ export async function apiFetch<T>(
   });
 
   const body = await parseBody(res);
+
+  if (res.status === 401 && _retry && !shouldSkipRefresh(path)) {
+    const refreshed = await refreshAccessToken();
+    if (refreshed) {
+      return apiFetch<T>(path, init, false);
+    }
+  }
 
   if (!res.ok) {
     const message =
