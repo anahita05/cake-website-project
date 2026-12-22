@@ -109,3 +109,25 @@ test("both Place Order buttons submit the delivery form", async () => {
   assert.match(html, /<button form="delivery" type="submit"/);
   assert.equal(html.match(/type="submit"/g)?.length, 2);
 });
+
+test("cakes paginate by ten, preserve page URLs and hide single-page controls", async () => {
+  const { default: Grid } = await load("components/products/ProductGrid.tsx");
+  const render = (count, page) => {
+    const products = Array.from({ length: count }, (_, id) => ({
+      id: String(id), name: "Cake " + id, image: "/cake.jpg", reviews: { count: 0 },
+    }));
+    return renderToStaticMarkup(createElement(MemoryRouter, {
+      initialEntries: ["/cakes?page=" + page],
+    }, createElement(Grid, { products })));
+  };
+  const first = render(20, 1);
+  assert.equal(first.match(/Add to Cart/g).length, 10);
+  assert.match(first, /href="\/cakes\?page=2"/);
+  const second = render(20, 2);
+  assert.equal(second.match(/Add to Cart/g).length, 10);
+  assert.doesNotMatch(second, /alt="Cake 0"/);
+  assert.match(second, /alt="Cake 19"/);
+  assert.equal(render(11, 2).match(/Add to Cart/g).length, 1);
+  assert.doesNotMatch(render(10, 1), /Product pages/);
+  assert.match(render(20, 99), /alt="Cake 0"/);
+});

@@ -1,6 +1,7 @@
 import { createBrowserRouter } from "react-router-dom";
 import type { RouteObject } from "react-router-dom";
 import RootLayout from "../layouts/RootLayout";
+import CakesPage from "../pages/CakesPage";
 import Home from "../pages/HomePage";
 import ProductDetail from "../pages/ProductDetail";
 import CartPage from "../pages/CartPage";
@@ -47,7 +48,7 @@ const routes: RouteObject[] = [
           </RequireAuth>
         ),
       },
-      { path: "cakes", element: <ComingSoon /> },
+      { path: "cakes", element: <CakesPage /> },
       { path: "theme-cakes", element: <ComingSoon /> },
       { path: "desserts", element: <ComingSoon /> },
       { path: "forgot-password", element: <ForgotPasswordPage /> },
