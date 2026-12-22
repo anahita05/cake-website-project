@@ -1,11 +1,11 @@
 from django.db import transaction
 from django.utils import timezone
 from django.contrib.auth import get_user_model
+
+from cart.models import Cart
 from .models import Order, OrderItem
-from cart.selectors import cart_get
 from cart.services import cart_clear
 from staff.services import record_audit
-from .selectors import order_detail
 
 User = get_user_model()
 
@@ -47,7 +47,7 @@ def order_create_from_cart(*,
     notes: str = None
 ) -> Order:
     
-    cart = cart_get(user=user)
+    cart, _ = Cart.objects.select_for_update().get_or_create(user=user)
     cart_items = cart.items.select_related('product').all()
 
     if not cart_items:
@@ -141,7 +141,7 @@ def order_update_status(*, order_id: int, new_status: str, actor=None) -> Order:
 
 @transaction.atomic
 def order_cancel_by_customer(*, order_id: int, user: User) -> Order:
-    order = order_detail(order_id=order_id, user=user)
+    order = Order.objects.select_for_update().prefetch_related('items').get(id=order_id, user=user)
     if order.status not in CUSTOMER_CANCELABLE_STATUSES:
         raise ValueError("Order can no longer be canceled.")
     previous_status = order.status
