@@ -1,0 +1,24 @@
+/* Lightweight glass beads until the WebGPU surface is ready. */
+.hero-rain::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background:
+    radial-gradient(ellipse 4px 6px at 26px 34px, #fff7 5%, #ffffff12 38%, #56041455 70%, #fff6 83%, transparent),
+    radial-gradient(circle 2px at 85px 60px, #fff8, #540a1855 68%, transparent),
+    radial-gradient(ellipse 3px 4px at 48px 83px, #fff6, #ffffff08 48%, #60061a66 72%, transparent);
+  background-size: 173px 213px, 109px 117px, 217px 149px;
+  animation: glass-rain 16s linear infinite;
+}
+
+.hero-rain:has(canvas[style*="visibility: visible"])::after {
+  display: none;
+}
+
+@keyframes glass-rain {
+  to { background-position: 0 426px, 0 117px, 0 149px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hero-rain::after { animation: none; }
+}

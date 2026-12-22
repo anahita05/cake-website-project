@@ -1,3 +1,6 @@
+import { RaindropShader } from "../ui/raindrop-shader";
+import rainBackground from "./rain-background.svg";
+import "./hero-rain.css";
 import strawberry from "../../assets/HomeIcon/Strawberry-cake.jpg";
 import macaron from "../../assets/HomeIcon/macaron.jpg";
 import blueCake from "../../assets/HomeIcon/blueCake.jpg";
@@ -6,12 +9,19 @@ import { Link } from "react-router-dom";
 const HeroSection = () => {
   return (
     <section className="bg-[#B83232] overflow-hidden relative">
-      {/* Blobs */}
-      <div className="absolute top-6 right-16 w-48 h-48 bg-white/5 rounded-[60%_40%_30%_70%/60%_30%_70%_40%]" />
-      <div className="absolute bottom-4 left-1/3 w-32 h-32 bg-white/5 rounded-[60%_40%_30%_70%/60%_30%_70%_40%]" />
-      <div className="absolute top-5 left-9 w-87 h-87 bg-white/5 rounded-[40%_90%_30%_70%/60%_90%_70%_80%]" />
-      <div className="absolute bottom-8 right-89 w-77 h-88 bg-white/5 rounded-[90%_40%_30%_70%/60%_30%_70%_40%]" />
-      <div className="absolute bottom-8 right-22 w-22 h-22 bg-white/5 rounded-[60%_40%_30%_50%/60%_30%_70%_90%]" />
+      <div aria-hidden="true" className="hero-rain pointer-events-none absolute inset-0">
+        <RaindropShader
+          className="size-full"
+          src={rainBackground}
+          density={0.78}
+          dropSize={1.45}
+          fallSpeed={0.85}
+          frostBlur={8}
+          frostHaze={0.015}
+          tintAmount={0}
+          highlight={1.15}
+        />
+      </div>
       <div className="max-w-6xl mx-auto px-4 py-12 md:py-16 relative z-10">
         {/* Mobile Layout */}
         <div className="flex md:hidden flex-col gap-6">
