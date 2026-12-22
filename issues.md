@@ -1,261 +1,139 @@
-# Frontend Issues
+# Project Issues
 
-Current problems in `front/` found by running TypeScript (`tsc -b`) and ESLint.
-Issues are ordered from most urgent to follow-up work.
+Last checked: 2026-12-22 against `main` at `15c71b5`.
 
-## Quick summary
-
-| # | Issue | Type | Where |
-| - | ----- | ---- | ----- |
-| 1 | Signup page crashes and fails the build | Blocking bug | `front/src/pages/SignupPage.tsx` |
-| 2 | Docker build skips TypeScript checks | Build config | `front/Dockerfile` |
-| 3 | Lint errors in SearchOverlay, useApiProducts, DeliveryDetails and SignupPage | Code quality | multiple files |
-| 4 | Cart is stored locally and not synced with the backend | Feature gap | `front/src/store/cartStore.ts` |
-| 5 | Checkout does not create a real order | Feature gap | `front/src/components/shopping-box/DeliveryDetails.tsx` |
-| 6 | Orders page has no cancel-order button | Feature gap | `front/src/pages/OrdersPage.tsx` |
-| 7 | Google sign-in is missing from the UI | Feature gap | login/auth pages |
-| 8 | No frontend tests or frontend CI | Missing coverage | `front/package.json`, `.github/workflows/` |
+The previous version of this file listed frontend build, lint and integration
+problems. Those were resolved in `15c71b5`; the remaining issues are below.
 
 ---
 
-## Blocking issues
+## Resolved in `15c71b5` (frontend)
 
-### 1. Signup page is broken
-
-**Where:** `front/src/pages/SignupPage.tsx`
-
-**What happens**
-
-- `pnpm build` fails with TypeScript errors.
-- Opening `/signup` throws `ReferenceError: register is not defined` in the
-  browser, so the page cannot render.
-
-**Cause**
-
-`useForm` returns a helper called `register`, but the code renames it when
-destructuring:
-
-```tsx
-register: registerForm,
-```
-
-The form fields below still call `register(...)` five times. Because `register`
-was renamed, TypeScript cannot find it and the browser cannot find it at
-runtime either.
-
-**Fix**
-
-Destructure the helper as `register` directly:
-
-```tsx
-const {
-  register,
-  handleSubmit,
-  watch,
-  formState: { errors },
-} = useForm<SignupSchema>({ ... });
-```
+- **Signup page crash / TypeScript errors** — `SignupPage.tsx` now destructures
+  `register` correctly and uses `useWatch` for the password strength meter.
+- **Docker build skipped TypeScript** — `front/Dockerfile` runs `pnpm build`
+  (`tsc -b && vite build`).
+- **Lint errors** — `SearchOverlay`, `useApiProducts`, `DeliveryDetails` and
+  `SignupPage` were fixed; `pnpm lint` now passes with no errors.
+- **Cart was local-only** — authenticated carts now use `/api/cart/`; guest
+  carts stay in `localStorage` and are transferred after login.
+- **Checkout did not create an order** — `DeliveryDetails.tsx` now calls
+  `cartStore.checkout()` -> `POST /api/orders/create/`, then navigates to
+  `/orders`.
+- **Orders page had no cancel action** — `OrdersPage.tsx` offers cancel for
+  `waiting_for_approval` and `confirmed` orders via
+  `POST /api/orders/<id>/cancel/`.
+- **Google sign-in missing from UI** — `GoogleSignInButton` was added to
+  `LoginPage` (configuration caveats under open issues below).
+- **No frontend tests or CI** — `front/tests/frontend.test.mjs` (4 tests) and
+  `.github/workflows/frontend.yml` (lint, test, build) were added.
+- Extra additions in the same commit: auth bootstrap, `RequireAuth` guards for
+  `/orders`, `/profile` and `/set-password`, automatic access-token refresh in
+  `api.ts`, plus profile, forgot-password, reset-password and set-password pages.
 
 ---
 
-### 2. Docker build skips TypeScript checking
+## Open frontend issues
 
-**Where:** `front/Dockerfile`
+### 1. No `/verify-email` page or resend-verification UI
 
-**What happens**
+**Where:** `front/src/router/AppRouter.tsx`, `front/src/service/auth.service.ts`,
+`front/src/pages/LoginPage.tsx`
 
-The normal package build runs `tsc -b && vite build`, but the Docker build runs
-only `pnpm exec vite build`.
+Backend registration sends `FRONTEND_URL/verify-email?uid=...&token=...`, but
+the frontend has no `/verify-email` route (the link falls through to
+`ComingSoon`), no API call to `POST /api/auth/verify-email/`, and no way to
+call `POST /api/auth/resend-verification/`. Since
+`REQUIRE_EMAIL_VERIFICATION` defaults to `True`, new signups cannot be verified
+or signed in from the UI.
 
-**Cause**
+**Fix:** add `/verify-email` route and page that posts `uid`/`token` to
+`/api/auth/verify-email/`, plus a resend button on the login error for
+`code: "email_not_verified"`.
 
-The Dockerfile was changed to bypass `tsc` because of the SignupPage errors.
-Vite does not typecheck, so broken TypeScript can still be built into the
-Docker image (and `/signup` can still crash at runtime).
+### 2. Signup marks the user as signed in even though no cookies are set
 
-**Fix**
+**Where:** `front/src/pages/SignupPage.tsx:62-65`
 
-Once the TypeScript errors are fixed, change the Docker build line back to:
+`POST /api/auth/register/` returns the created user but does not set auth
+cookies. `SignupPage` calls `setUser(user)` and navigates to `/`, so the navbar
+shows the user as logged in, `RequireAuth` lets them into protected pages, and
+API requests fail with `401` until a refresh logs them out.
 
-```dockerfile
-RUN pnpm build
-```
+**Fix:** after successful registration, show a "check your email" message
+instead of setting auth state (when verification is required), or transition
+to the login state only after an auth endpoint returns cookies.
 
----
+### 3. Google sign-in needs `VITE_GOOGLE_CLIENT_ID` configured
 
-## Lint errors and warnings
+**Where:** `front/src/components/login-register/GoogleSignInButton.tsx`,
+`front/` (no `.env.example`)
 
-Current `pnpm lint` result: **4 errors, 2 warnings**.
+Without `VITE_GOOGLE_CLIENT_ID` the button renders disabled. Local dev has no
+`front/.env.example` documenting it, and the Docker build does not receive it
+(see backend/infra issue #65). Also, the button currently exists only on the
+login page, not on signup.
 
-### 3. `setState` called synchronously inside an effect
+### 4. Login ignores the post-login redirect target
 
-**Files:**
+**Where:** `front/src/pages/LoginPage.tsx`
 
-- `front/src/components/layout/SearchOverlay.tsx:20`
-- `front/src/hooks/useApiProducts.ts:57`
+`RequireAuth` redirects to `/login` with `state={{ from: location }}`, but
+`LoginPage` always navigates to `/` after login. Restore the intended route
+when `location.state?.from` is present.
 
-**Cause**
+### 5. Failed token refresh does not clear auth state
 
-- `SearchOverlay.tsx` calls `setVisible(true)` immediately inside a
-  `useEffect` when the overlay opens.
-- `useApiProductDetail` calls `setIsLoading(false)` and `setProduct(null)`
-  immediately inside a `useEffect` when `productId` is missing.
+**Where:** `front/src/lib/api.ts`, `front/src/store/authStore.ts`
 
-React's lint rules flag synchronous `setState` calls inside effects because
-they cause an extra render cycle right after the effect runs.
+When a request gets `401` and `POST /api/auth/refresh/` also fails, the retry
+logic returns the error but leaves the user in `authStore`. The UI can keep
+showing a signed-in user while every request fails.
 
-**Fix**
-
-- For `SearchOverlay`, remove the `visible` state and render based on `isOpen`;
-  keep only the focus timer inside the effect.
-- For `useApiProductDetail`, return the empty state when `productId` is missing
-  instead of setting state in the effect.
-
-### 4. Unsafe `any` type in DeliveryDetails
-
-**Where:** `front/src/components/shopping-box/DeliveryDetails.tsx:56`
-
-**Cause**
-
-The `Field` component types its `registration` prop as `any`:
-
-```tsx
-registration: any;
-```
-
-**Fix**
-
-Use the proper React Hook Form type:
-
-```tsx
-import { type UseFormRegisterReturn } from "react-hook-form";
-
-registration: UseFormRegisterReturn;
-```
-
-### 5. Unused `registerForm` variable in SignupPage
-
-**Where:** `front/src/pages/SignupPage.tsx:44`
-
-**Cause**
-
-This is the same renaming mistake as issue 1: `registerForm` is never used
-because all the form fields call `register`.
-
-**Fix**
-
-Fixing issue 1 fixes this automatically.
-
-### 6. Warnings from `watch()` in React Hook Form
-
-**Files:**
-
-- `front/src/pages/SignupPage.tsx:59`
-- `front/src/components/shopping-box/DeliveryDetails.tsx:115`
-
-**Cause**
-
-Both components call `watch()` from `useForm()`. The React Compiler lint rule
-says this API cannot be safely memoized and skips optimizing the component.
-
-**Fix**
-
-Use `useWatch` with `control` instead:
-
-```tsx
-const passwordValue = useWatch({ control, name: "password" }) ?? "";
-const payment = useWatch({ control, name: "payment" });
-```
+**Fix:** clear the auth store (and optionally redirect to `/login`) when a
+refresh attempt fails.
 
 ---
 
-## Unfinished frontend features
+## Open backend / infrastructure issues
 
-These are not compile errors, but the UI does not use backend features that
-already exist.
+These are also tracked in GitHub Issues:
 
-### 7. Cart is local-only
-
-**Files:** `front/src/store/cartStore.ts`, `CartPage.tsx`, `ProductCard.tsx`, `Navbar.tsx`, `OrderSummary.tsx`
-
-**Cause**
-
-The cart is stored in Zustand and persisted in browser `localStorage`. The file
-`front/src/service/cart.service.ts` exists but is not used anywhere.
-
-**Impact**
-
-- Cart data is tied to one browser, not the logged-in user.
-- Backend cart endpoints are ignored.
-- Cart contents do not sync across devices or sessions.
-
-### 8. Checkout does not create an order
-
-**Where:** `front/src/components/shopping-box/DeliveryDetails.tsx:117-125`
-
-**Cause**
-
-The submit handler only logs the form data and shows an `alert(...)`. It never
-calls `createOrder()` from `front/src/service/order.service.ts`.
-
-**Impact**
-
-Placing an order shows a fake "success" message, does not save anything in the
-backend, does not clear the cart, and the order does not appear on the Orders
-page.
-
-### 9. Orders page has no cancel action
-
-**Where:** `front/src/pages/OrdersPage.tsx`
-
-**Cause**
-
-The page only reads orders through `useOrders()` / `GET /api/orders/`. The
-backend now supports `POST /api/orders/<id>/cancel/`, but no button or service
-call exists in the frontend.
-
-**Impact**
-
-Customers cannot cancel an order from the website even when it is still in a
-cancellable status.
-
-### 10. Google sign-in is missing
-
-**Where:** login/auth UI and `front/src/service/auth.service.ts`
-
-**Cause**
-
-The backend has `POST /api/auth/google/`, but the frontend has no Google
-button, no Google Identity script, and no `VITE_GOOGLE_CLIENT_ID` usage.
-
-**Impact**
-
-Users can only sign in with email and password from the UI, even though the
-backend supports Google login.
-
-### 11. No frontend tests or frontend CI
-
-**Where:** `front/package.json`, `.github/workflows/`
-
-**Cause**
-
-- `front/package.json` has no test script and there are no frontend test files.
-- The only GitHub Actions workflow is the backend workflow (`backend.yml`).
-
-**Impact**
-
-TypeScript and lint errors like issue 1 are not caught automatically, and
-frontend changes are not tested in CI.
+- **#63 — Lock cart/order rows during order creation and customer cancellation**
+  `Back/orders/services.py`: `order_create_from_cart` reads the cart without
+  locking the cart row, so concurrent checkouts can create duplicate orders.
+  `order_cancel_by_customer` loads the order without `select_for_update()`,
+  so a customer cancel can race a staff status update. `order_update_status`
+  already locks the order row.
+- **#64 — Docker signup is blocked by email-verification defaults**
+  `docker-compose.yml` does not override `REQUIRE_EMAIL_VERIFICATION` (default
+  `True`) and defaults `EMAIL_BACKEND` to console, so verification links only
+  appear in container logs and new Docker users cannot sign in.
+- **#65 — Pass `VITE_GOOGLE_CLIENT_ID` to the frontend Docker build**
+  `front/Dockerfile` accepts `ARG VITE_GOOGLE_CLIENT_ID`, but
+  `docker-compose.yml` only passes `VITE_API_BASE_URL`, so the Docker frontend
+  always renders the disabled Google button.
 
 ---
 
-## How to check these issues yourself
+## How to check the current state
+
+From `Back/`:
+
+```bash
+..\venv\Scripts\python.exe manage.py check
+..\venv\Scripts\python.exe manage.py makemigrations --check --dry-run
+..\venv\Scripts\python.exe manage.py test
+```
 
 From `front/`:
 
 ```bash
-pnpm install --frozen-lockfile
-pnpm exec tsc -b --pretty false   # currently fails on SignupPage
-pnpm lint                         # currently reports 4 errors, 2 warnings
-pnpm build                        # currently fails because tsc -b fails
+pnpm lint
+pnpm test
+pnpm build
 ```
+
+Last result: backend `199 tests` passing, checks and migrations clean; frontend
+lint clean, `4/4` tests passing, build succeeds (only bundle-size and CSS
+`@import` order warnings).
