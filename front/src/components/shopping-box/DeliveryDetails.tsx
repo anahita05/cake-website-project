@@ -1,3 +1,4 @@
+import { useEffect, useRef } from "react";
 import { FaMoneyCheck } from "react-icons/fa";
 import { GiMoneyStack } from "react-icons/gi";
 import { TbWorldDollar } from "react-icons/tb";
@@ -94,11 +95,20 @@ const Field = ({
 };
 
 const DeliveryDetails = () => {
+  const user = useAuthStore(state => state.user);
+  const previousUserId = useRef(user?.id);
+  const fullName = [user?.first_name?.trim(), user?.last_name?.trim()]
+    .filter(Boolean)
+    .join(" ");
+  const phone = user?.phone_number?.trim() ?? "";
+
   const {
     register,
     handleSubmit,
     control,
     setValue,
+    getFieldState,
+    resetField,
     formState: { errors },
   } = useForm<DeliveryFormData>({
     resolver: zodResolver(
@@ -106,14 +116,26 @@ const DeliveryDetails = () => {
     ),
 
     defaultValues: {
-      fullName: "",
-      phone: "",
+      fullName,
+      phone,
       address: "",
       city: "",
       notes: "",
       payment: "cash",
     },
   });
+
+  useEffect(() => {
+    // A late profile must not replace edits. Clear recipient data on account changes.
+    const switched = previousUserId.current != null && previousUserId.current !== user?.id;
+    previousUserId.current = user?.id;
+    if (switched || !getFieldState("fullName").isDirty) {
+      resetField("fullName", { defaultValue: fullName });
+    }
+    if (switched || !getFieldState("phone").isDirty) {
+      resetField("phone", { defaultValue: phone });
+    }
+  }, [user?.id, fullName, phone, getFieldState, resetField]);
 
   const payment = useWatch({ control, name: "payment" });
   const navigate = useNavigate();
