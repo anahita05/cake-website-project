@@ -1,16 +1,14 @@
 import logging
-import threading
-import time
 import uuid
 
-import requests
 from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.core.exceptions import ImproperlyConfigured, PermissionDenied
 from django.db import IntegrityError, transaction
 from django.utils.text import slugify
-from google.auth import jwt as google_jwt
-from google.auth.exceptions import TransportError
+from google.auth.exceptions import GoogleAuthError, TransportError
+from google.auth.transport import requests as google_requests
+from google.oauth2 import id_token
 from rest_framework_simplejwt.token_blacklist.models import (
     BlacklistedToken,
     OutstandingToken,
@@ -23,31 +21,7 @@ from .emails import send_staff_invite_email, staff_invite_link
 User = get_user_model()
 logger = logging.getLogger(__name__)
 
-GOOGLE_CERTS_URL = "https://www.googleapis.com/oauth2/v3/certs"
 GOOGLE_ISSUERS = {"accounts.google.com", "https://accounts.google.com"}
-GOOGLE_CERTS_TTL_SECONDS = 3600
-GOOGLE_HTTP_TIMEOUT_SECONDS = 5
-
-_certs_lock = threading.Lock()
-_certs_cache: dict = {"data": None, "expires_at": 0.0}
-
-
-def _google_certs() -> dict:
-    """Fetch Google's signing certificates, cached for an hour."""
-    now = time.monotonic()
-    with _certs_lock:
-        if _certs_cache["data"] is None or now >= _certs_cache["expires_at"]:
-            try:
-                response = requests.get(
-                    GOOGLE_CERTS_URL,
-                    timeout=GOOGLE_HTTP_TIMEOUT_SECONDS,
-                )
-                response.raise_for_status()
-            except requests.RequestException as exc:
-                raise TransportError("Could not fetch Google certificates.") from exc
-            _certs_cache["data"] = response.json()
-            _certs_cache["expires_at"] = now + GOOGLE_CERTS_TTL_SECONDS
-        return _certs_cache["data"]
 
 
 @transaction.atomic
@@ -78,15 +52,16 @@ def verify_google_credential(credential: str) -> dict:
         raise ImproperlyConfigured("GOOGLE_OAUTH_CLIENT_ID is not configured.")
 
     try:
-        claims = google_jwt.decode(
+        claims = id_token.verify_oauth2_token(
             credential,
-            certs=_google_certs(),
-            audience=settings.GOOGLE_OAUTH_CLIENT_ID,
+            google_requests.Request(),
+            settings.GOOGLE_OAUTH_CLIENT_ID,
             clock_skew_in_seconds=10,
         )
-    except ValueError as exc:
-        # MalformedError subclasses ValueError; TransportError does not, so
-        # transport failures still reach the view's 503 branch.
+    except TransportError:
+        # Let the view report a temporary Google verification outage (503).
+        raise
+    except (ValueError, GoogleAuthError) as exc:
         raise InvalidGoogleCredentialError from exc
 
     if claims.get("iss") not in GOOGLE_ISSUERS:

@@ -42,12 +42,22 @@ docker compose down -v       # delete database and uploaded media
 Copy the example file and edit it:
 
 ```bash
-copy docker.env.example .env
+copy .env.example .env
 ```
 
 The default settings are tuned for local HTTP (cookies are not `Secure`,
 SSL redirect is off). For a real deployment, set `DEBUG=False`, a strong
 `SECRET_KEY`, HTTPS origins, and `COOKIE_SECURE=True` / `COOKIE_SAMESITE=None`.
+
+- **Email verification:** `REQUIRE_EMAIL_VERIFICATION` defaults to `False` in
+  Docker because the default console email backend only prints messages to the
+  backend container logs (`docker compose logs backend`). Set it to `True` and
+  configure a real email backend before expecting verification or password-reset
+  links to arrive.
+- **Google sign-in:** set both `GOOGLE_OAUTH_CLIENT_ID` (backend token check)
+  and `VITE_GOOGLE_CLIENT_ID` (frontend button) to the same Google OAuth web
+  client ID. `VITE_GOOGLE_CLIENT_ID` is embedded at build time, so rebuild the
+  frontend after changing it: `docker compose up -d --build frontend`.
 
 ## Notes
 
@@ -56,6 +66,5 @@ SSL redirect is off). For a real deployment, set `DEBUG=False`, a strong
   without CORS issues.
 - Product images are stored in the `media_data` volume and served at `/media/`.
 - Static files are collected on container start and served by WhiteNoise.
-- The frontend image builds the SPA with Vite. The source currently has type
-  errors that block `tsc -b`; run `pnpm build` after fixing them to re-enable
-  full type-checking in Docker.
+- The frontend Docker build runs `pnpm build` (`tsc -b && vite build`), so
+  TypeScript errors fail the image build.
