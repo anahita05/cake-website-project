@@ -1,6 +1,6 @@
 # Project Issues
 
-Last checked: 2026-12-22 against `main` at `15c71b5`.
+Last checked: 2026-12-23 on `backend-dev`.
 
 The previous version of this file listed frontend build, lint and integration
 problems. Those were resolved in `15c71b5`; the remaining issues are below.
@@ -70,9 +70,9 @@ to the login state only after an auth endpoint returns cookies.
 `front/` (no `.env.example`)
 
 Without `VITE_GOOGLE_CLIENT_ID` the button renders disabled. Local dev has no
-`front/.env.example` documenting it, and the Docker build does not receive it
-(see backend/infra issue #65). Also, the button currently exists only on the
-login page, not on signup.
+`front/.env.example` documenting it (the Docker build now passes the variable
+through from `.env`; see resolved issue #65). Also, the button currently exists
+only on the login page, not on signup.
 
 ### 4. Login ignores the post-login redirect target
 
@@ -95,24 +95,21 @@ refresh attempt fails.
 
 ---
 
-## Open backend / infrastructure issues
-
-These are also tracked in GitHub Issues:
+## Resolved backend / infrastructure issues
 
 - **#63 — Lock cart/order rows during order creation and customer cancellation**
-  `Back/orders/services.py`: `order_create_from_cart` reads the cart without
-  locking the cart row, so concurrent checkouts can create duplicate orders.
-  `order_cancel_by_customer` loads the order without `select_for_update()`,
-  so a customer cancel can race a staff status update. `order_update_status`
-  already locks the order row.
-- **#64 — Docker signup is blocked by email-verification defaults**
-  `docker-compose.yml` does not override `REQUIRE_EMAIL_VERIFICATION` (default
-  `True`) and defaults `EMAIL_BACKEND` to console, so verification links only
-  appear in container logs and new Docker users cannot sign in.
-- **#65 — Pass `VITE_GOOGLE_CLIENT_ID` to the frontend Docker build**
-  `front/Dockerfile` accepts `ARG VITE_GOOGLE_CLIENT_ID`, but
-  `docker-compose.yml` only passes `VITE_API_BASE_URL`, so the Docker frontend
-  always renders the disabled Google button.
+  Fixed in `e6bf1f4` (`Back/orders/services.py`): `order_create_from_cart`
+  locks the cart row with `select_for_update().get_or_create()`, and
+  `order_cancel_by_customer` locks the order row with `select_for_update()`.
+  Full backend suite (199 tests) passes.
+- **#64 — Docker signup blocked by email-verification defaults** — fixed by
+  defaulting `REQUIRE_EMAIL_VERIFICATION=False` in `docker-compose.yml` (the
+  default console email backend only logs links) and documenting the override
+  in `docker.env.example` and `DOCKER.md`.
+- **#65 — Pass `VITE_GOOGLE_CLIENT_ID` to the frontend Docker build** — fixed
+  by adding `VITE_GOOGLE_CLIENT_ID` as a frontend build arg in
+  `docker-compose.yml` and documenting the variable (and rebuild requirement)
+  in `docker.env.example` and `DOCKER.md`.
 
 ---
 

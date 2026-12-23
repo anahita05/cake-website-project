@@ -36,6 +36,9 @@ services:
       SECURE_SSL_REDIRECT: "False"
       GOOGLE_OAUTH_CLIENT_ID: ${GOOGLE_OAUTH_CLIENT_ID:-}
       EMAIL_BACKEND: ${EMAIL_BACKEND:-django.core.mail.backends.console.EmailBackend}
+      # The default Docker email backend only prints emails to the logs, so
+      # local signups skip verification until a real email backend is set up.
+      REQUIRE_EMAIL_VERIFICATION: ${REQUIRE_EMAIL_VERIFICATION:-False}
     volumes:
       - media_data:/app/media
     ports:
@@ -61,6 +64,7 @@ services:
       context: ./front
       args:
         VITE_API_BASE_URL: /
+        VITE_GOOGLE_CLIENT_ID: ${VITE_GOOGLE_CLIENT_ID:-}
     restart: unless-stopped
     ports:
       - "${FRONTEND_PORT:-8080}:80"
