@@ -110,6 +110,14 @@ refresh attempt fails.
   by adding `VITE_GOOGLE_CLIENT_ID` as a frontend build arg in
   `docker-compose.yml` and documenting the variable (and rebuild requirement)
   in `docker.env.example` and `DOCKER.md`.
+- **#67 — Google login always returned "Invalid Google credential"** — fixed
+  by verifying ID tokens with `google.oauth2.id_token.verify_oauth2_token`
+  (which handles Google's certificate response format) instead of passing the
+  JWK Set endpoint response to `google.auth.jwt.decode`, which expects a
+  `{kid: PEM}` mapping. `TransportError` still propagates to the view's 503
+  response, and other `ValueError`/`GoogleAuthError` failures map to 401.
+  Added regression tests for Google verifier errors and transport failures.
+  Full backend suite (202 tests) passes.
 
 ---
 
@@ -131,6 +139,6 @@ pnpm test
 pnpm build
 ```
 
-Last result: backend `199 tests` passing, checks and migrations clean; frontend
+Last result: backend `202 tests` passing, checks and migrations clean; frontend
 lint clean, `4/4` tests passing, build succeeds (only bundle-size and CSS
 `@import` order warnings).

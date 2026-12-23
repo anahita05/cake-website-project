@@ -7,7 +7,7 @@ from django.core.cache import cache
 from django.test import override_settings
 from django.utils.encoding import force_bytes
 from django.utils.http import urlsafe_base64_encode
-from google.auth.exceptions import TransportError
+from google.auth.exceptions import GoogleAuthError, TransportError
 from rest_framework.test import APITestCase
 
 from .services import InvalidGoogleCredentialError
@@ -290,8 +290,8 @@ class GoogleCredentialVerificationTests(APITestCase):
     def _verify(self, claims):
         from . import services
 
-        with patch.object(services, "_google_certs", return_value={}), patch.object(
-            services.google_jwt, "decode", return_value=claims
+        with patch.object(
+            services.id_token, "verify_oauth2_token", return_value=claims
         ):
             return services.verify_google_credential("token")
 
@@ -315,11 +315,54 @@ class GoogleCredentialVerificationTests(APITestCase):
     def test_malformed_token_is_invalid_credential(self):
         from . import services
 
-        with patch.object(services, "_google_certs", return_value={}), patch.object(
-            services.google_jwt, "decode", side_effect=ValueError("bad token")
+        with patch.object(
+            services.id_token,
+            "verify_oauth2_token",
+            side_effect=ValueError("bad token"),
         ):
             with self.assertRaises(InvalidGoogleCredentialError):
                 services.verify_google_credential("token")
+
+    def test_google_auth_error_is_invalid_credential(self):
+        from . import services
+
+        with patch.object(
+            services.id_token,
+            "verify_oauth2_token",
+            side_effect=GoogleAuthError("Wrong issuer."),
+        ):
+            with self.assertRaises(InvalidGoogleCredentialError):
+                services.verify_google_credential("token")
+
+    def test_transport_error_is_not_swallowed(self):
+        from . import services
+
+        with patch.object(
+            services.id_token,
+            "verify_oauth2_token",
+            side_effect=TransportError("certificate endpoint down"),
+        ):
+            with self.assertRaises(TransportError):
+                services.verify_google_credential("token")
+
+    def test_passes_configured_audience_to_google_verifier(self):
+        from . import services
+
+        with patch.object(
+            services.id_token,
+            "verify_oauth2_token",
+            return_value=self._claims(),
+        ) as verify:
+            services.verify_google_credential("token")
+
+        self.assertEqual(
+            verify.call_args.args[0],
+            "token",
+        )
+        self.assertEqual(
+            verify.call_args.args[2],
+            "test-client-id.apps.googleusercontent.com",
+        )
 
 
 # =============================================================================
