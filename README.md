@@ -68,7 +68,7 @@ The frontend talks to the API through the **same origin**, so HttpOnly auth cook
 
 ```bash
 # optional: customise ports, database and secrets
-cp docker.env.example .env        # Windows: copy docker.env.example .env
+cp .env.example .env        # Windows: copy .env.example .env
 
 docker compose up --build
 ```
@@ -164,7 +164,7 @@ CakeShop/
 │   ├── src/service/       typed API clients
 │   └── src/store/         Zustand cart store
 ├── docker-compose.yml
-├── docker.env.example
+├── .env.example
 └── DOCKER.md
 ```
 

@@ -42,7 +42,7 @@ docker compose down -v       # delete database and uploaded media
 Copy the example file and edit it:
 
 ```bash
-copy docker.env.example .env
+copy .env.example .env
 ```
 
 The default settings are tuned for local HTTP (cookies are not `Secure`,
